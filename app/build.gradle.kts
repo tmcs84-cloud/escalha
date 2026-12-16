@@ -12,8 +12,8 @@ android {
         applicationId = "pt.tiago.horas"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     // Duas versões: a do Tiago (com os muros e a folha) e a dos colegas (só GNR e notas, tudo no telemóvel).

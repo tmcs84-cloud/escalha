@@ -1773,7 +1773,11 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Troca com $com (no PDF estavas ${vm.meuCodigoPdf(d) ?: "?"})", Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium, color = CorServico, fontWeight = FontWeight.SemiBold)
-                    TextButton(onClick = { trocaCom = null }) { Text("Desfazer", color = CorPorPagar) }
+                    TextButton(onClick = {
+                        // Desfazer a troca: volto ao meu serviço do PDF (com as horas dele), não fico com o do colega.
+                        tRasc = vm.meuCodigoPdf(d)?.let { pdf -> horasDoCodigo(pdf).let { (e, s) -> DiaEscala(d, pdf, e, s) } }
+                        trocaCom = null
+                    }) { Text("Desfazer", color = CorPorPagar) }
                 }
             }
             // Numa caixa amarela, para se ver bem quem está de serviço comigo.
