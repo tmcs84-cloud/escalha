@@ -1103,12 +1103,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ocupado = "A ler o ficheiro…"
             try {
                 val tipo = getApplication<Application>().contentResolver.getType(uri) ?: ""
-                val txt = Gratificados.lerTexto(getApplication(), uri)
+                // Lê a folha de várias maneiras (texto do PDF pela posição, pela ordem guardada e leitura da imagem).
+                val (txt, lidos) = Gratificados.lerFicheiro(getApplication(), uri)
                 val eGratificados = Anexos.semAcentos(txt).contains("gratificado")
                 if (eGratificados || tipo.startsWith("image/")) {
                     // Na Escalha não se guarda cópia: só se leem os dados.
                 ficheiroImportado = if (COLEGAS) null else try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
-                    val l = Gratificados.ler(txt)
+                    val l = lidos
                     if (l.isEmpty()) erro = "Não encontrei gratificados neste ficheiro (dia e horário)."
                     else { gratificadosLidos = l; guardarGratificadosTodos(l) }
                 } else {
@@ -1145,8 +1146,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 // Na Escalha não se guarda cópia: só se leem os dados.
                 ficheiroImportado = if (COLEGAS) null else try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
-                val txt = Gratificados.lerTexto(getApplication(), uri)
-                val l = Gratificados.ler(txt)
+                // Lê a folha de várias maneiras e fica com a leitura mais completa.
+                val l = Gratificados.lerFicheiro(getApplication(), uri).second
                 if (l.isEmpty()) erro = "Não encontrei gratificados nesta folha (dia e horário)."
                 else { gratificadosLidos = l; guardarGratificadosTodos(l) }
             } catch (e: Exception) {
