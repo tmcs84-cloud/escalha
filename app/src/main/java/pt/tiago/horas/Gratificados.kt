@@ -33,11 +33,17 @@ data class Gratificado(
 /**
  * Lê a "Relação de Gratificados" (PDF do Excel ou foto da folha).
  * Cada bloco começa no cabeçalho "DATA" e tem: data (06/nov), entidade e local, horário (14H00/18H00),
- * números dos militares (3 algarismos) e observações (ex.: "J 2895").
+ * números dos militares (2 ou 3 algarismos) e observações (ex.: "J 2895").
  */
 object Gratificados {
 
     private val MESES = listOf("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+    /** Meses também em inglês (a folha às vezes traz "19dec", "21DEC"). */
+    private val MESES_EN = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+    private fun mesDe(t: String): Int {
+        val m = t.lowercase().take(3)
+        return MESES.indexOf(m).takeIf { it >= 0 }?.plus(1) ?: (MESES_EN.indexOf(m) + 1)
+    }
     private val CABECALHO = Regex("""(?i)\b(rela[cç][aã]o de gratificados|data|entidade|local|hor[aá]rio|patrulha|militares|obs:?)\b""")
 
     /** Texto do ficheiro: PDF (texto do próprio PDF, ou leitura da imagem) ou foto. */
@@ -49,7 +55,7 @@ object Gratificados {
         try {
             if (tipo == "application/pdf" || f.readBytes().take(4).toByteArray().decodeToString() == "%PDF") {
                 PDFBoxResourceLoader.init(ctx.applicationContext)
-                val txt = try { PDDocument.load(f).use { PDFTextStripper().getText(it) } } catch (e: Exception) { "" }
+                val txt = try { PDDocument.load(f).use { PDFTextStripper().apply { sortByPosition = true }.getText(it) } } catch (e: Exception) { "" }
                 if (txt.isNotBlank()) return txt
                 val sb = StringBuilder()
                 PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
@@ -96,10 +102,11 @@ object Gratificados {
         val out = mutableListOf<Gratificado>()
         for (b0 in blocos) {
             var b = b0
-            val dm = Regex("""(?i)\b(\d{1,2})\s*[/.-]\s*(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\b""").find(b)
+            // "06/nov", "06-nov", "19dec", "21DEC", "6 dez"…
+            val dm = Regex("""(?i)\b(\d{1,2})\s*[/.-]?\s*(jan|fev|feb|mar|abr|apr|mai|may|jun|jul|ago|aug|set|sep|out|oct|nov|dez|dec)[a-z]*\b""").find(b)
             val dn = Regex("""\b(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?\b""").find(b)
             val data = when {
-                dm != null -> comAno(dm.groupValues[1].toInt(), MESES.indexOf(dm.groupValues[2].lowercase()) + 1)
+                dm != null -> comAno(dm.groupValues[1].toInt(), mesDe(dm.groupValues[2]))
                 dn != null -> {
                     val a = dn.groupValues[3].toIntOrNull()?.let { if (it < 100) 2000 + it else it }
                     try { if (a != null) LocalDate.of(a, dn.groupValues[2].toInt(), dn.groupValues[1].toInt())
@@ -118,16 +125,18 @@ object Gratificados {
             b = b.replace(obsR, " ")
             // Nomes ao lado dos números (ex.: "Pereira 727" ou "727 Pereira").
             val nomes = mutableMapOf<String, String>()
-            val palavra = """([A-ZÀ-Ý][a-zà-ÿ]{2,}|[A-ZÀ-Ý]{3,})"""
-            Regex("""$palavra\s*[-–(]?\s*(\d{3})\b""").findAll(b).forEach { m ->
+            // Só nomes escritos "Pereira" (não "ARMAMAR", "CIVIL"…: em maiúsculas costuma ser a entidade ou o local).
+            val palavra = """([A-ZÀ-Ý][a-zà-ÿ]{2,})"""
+            Regex("""$palavra\s*[-–(]?\s*(\d{2,3})\b""").findAll(b).forEach { m ->
                 val nome = m.groupValues[1]
                 if (!eCargo(nome)) nomes.putIfAbsent(m.groupValues[2], bonito(nome))
             }
-            Regex("""\b(\d{3})\s*[-–)]?\s*$palavra""").findAll(b).forEach { m ->
+            Regex("""\b(\d{2,3})\s*[-–)]?\s*$palavra""").findAll(b).forEach { m ->
                 val nome = m.groupValues[2]
                 if (!eCargo(nome)) nomes.putIfAbsent(m.groupValues[1], bonito(nome))
             }
-            val nums = Regex("""\b\d{3}\b""")
+            // Números dos militares: 2 ou 3 algarismos (ex.: o Gomes é o 40).
+            val nums = Regex("""\b\d{2,3}\b""")
             val militares = nums.findAll(b).map { it.value }.distinct().sortedBy { it.toInt() }.toList() // por ordem de número
             b = b.replace(nums, " ").replace(CABECALHO, " ")
             val partes = b.lines().map { it.replace(Regex("""\s+"""), " ").trim() }.filter { it.length >= 2 }.distinct()
