@@ -135,7 +135,7 @@ object Alertas {
         prefs(ctx).edit().putString("colegas", o.toString()).apply()
         // "Santos 918" → 918 = Santos (fica guardado mesmo depois de o mês sair).
         guardarNomes(ctx, todos.values.flatten().mapNotNull { (nome, _) ->
-            Regex("""^(.*\S)\s+(\d{3,4})$""").find(nome.trim())?.let { it.groupValues[2] to it.groupValues[1] }
+            Regex("""^(.*\S)\s+(\d{2,4})$""").find(nome.trim())?.let { it.groupValues[2] to it.groupValues[1] }
         }.toMap())
     }
 

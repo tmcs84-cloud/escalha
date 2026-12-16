@@ -44,9 +44,11 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
         out
     }
 
-    private fun palavras(l: Linha): List<Palavra> {
+    private fun palavras(l: Linha): List<Palavra> = palavras(l.letras)
+
+    private fun palavras(letras: List<Letra>): List<Palavra> {
         val out = mutableListOf<Palavra>()
-        for (c in l.letras.sortedBy { it.x0 }) {
+        for (c in letras.sortedBy { it.x0 }) {
             val ult = out.lastOrNull()
             if (ult != null && c.x0 - ult.x1 < 2f) { ult.t += c.c; ult.x1 = c.x1 } else out.add(Palavra(c.c, c.x0, c.x1))
         }
@@ -62,6 +64,12 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
         }
         if (melhor.size < 28) emptyMap() else melhor.associate { it.t.toInt() to (it.x0 + it.x1) / 2 }
     }
+
+    /**
+     * Palavras da coluna dos nomes (antes do dia 1). Corta letra a letra, para um número
+     * colado ao primeiro dia (ex.: "3072PO2") não se perder.
+     */
+    private fun esquerda(l: Linha, limite: Float): List<Palavra> = palavras(l.letras.filter { it.xc < limite })
 
     /** Mês da escala ("DEZEMBRO 2026"); se não encontrar, null. */
     val mes: YearMonth? by lazy {
@@ -80,7 +88,7 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
         if (col.size < 2) return emptyList()
         val passo = ((col[col.keys.max()]!! - col[col.keys.min()]!!) / (col.keys.max() - col.keys.min())).let { abs(it) }
         val limite = col[1]!! - passo / 2
-        val linha = linhas.firstOrNull { l -> palavras(l).any { it.t == numero.trim() && it.x1 < limite } } ?: return emptyList()
+        val linha = linhas.firstOrNull { l -> esquerda(l, limite).any { it.t == numero.trim() } } ?: return emptyList()
         val porDia = sortedMapOf<Int, String>()
         for (c in linha.letras.sortedBy { it.x0 }) {
             if (c.xc < limite) continue
@@ -103,10 +111,11 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
         if (col.size < 2) return emptyMap()
         val passo = ((col[col.keys.max()]!! - col[col.keys.min()]!!) / (col.keys.max() - col.keys.min())).let { abs(it) }
         val limite = col[1]!! - passo / 2
-        val numero = Regex("\\d{3,4}")
+        // Números de 2 a 4 algarismos (ex.: "Gomes 40", "Correia 3072").
+        val numero = Regex("\\d{2,4}")
         val out = mutableMapOf<LocalDate, MutableList<Pair<String, String>>>()
         for (l in linhas) {
-            val esq = palavras(l).filter { it.x1 < limite }
+            val esq = esquerda(l, limite)
             val iNum = esq.indexOfLast { numero.matches(it.t) }
             if (iNum < 0) continue
             val nome = esq.getOrNull(iNum - 1)?.t?.takeIf { it.any(Char::isLetter) }

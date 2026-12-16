@@ -685,8 +685,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** "Santos 918" → "918"; um nome sem número fica como está. */
     fun numeroDe(militar: String): String {
         val t = militar.trim()
-        return Regex("""(\d{3,4})\s*$""").find(t)?.groupValues?.get(1)
-            ?: Regex("""^(\d{3,4})\b""").find(t)?.groupValues?.get(1) ?: t
+        return Regex("""(\d{2,4})\s*$""").find(t)?.groupValues?.get(1)
+            ?: Regex("""^(\d{2,4})\b""").find(t)?.groupValues?.get(1) ?: t
     }
 
     /**
@@ -699,7 +699,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val meu = numeroEscala.trim()
         val novo = numeroDe(para)
         // Guarda o nome de quem foi escrito à mão (ex.: "Silva 455"), para aparecer com nome.
-        Regex("""^(.*\S)\s+(\d{3,4})$""").find(para.trim())?.let { Alertas.guardarNomes(ctx, mapOf(it.groupValues[2] to it.groupValues[1])) }
+        Regex("""^(.*\S)\s+(\d{2,4})$""").find(para.trim())?.let { Alertas.guardarNomes(ctx, mapOf(it.groupValues[2] to it.groupValues[1])) }
         if (novo == de) return
         when {
             novo == meu -> { trocarGratificado(g, de); return }
