@@ -611,6 +611,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Alertas.guardarNomes(getApplication(), l.flatMap { it.nomes.entries }.associate { it.key to it.value })
     }
 
+    /* ---------- troca de gratificado: faço eu o gratificado de outro militar ---------- */
+
+    /** Número do colega com quem troquei o gratificado desse dia (null = não é troca). */
+    fun trocaGratificado(d: LocalDate): String? { versaoExtras; return Alertas.trocaGratificado(getApplication(), d) }
+
+    /** Gratificados de um dia, tal como vieram da folha (para escolher um e fazer a troca). */
+    fun gratificadosDoDiaLista(d: LocalDate): List<Gratificado> {
+        versaoExtras
+        val o = try { JSONObject(prefs.getString("gratificadosTodos", "{}") ?: "{}") } catch (e: Exception) { return emptyList() }
+        val a = o.optJSONArray(d.toString()) ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { g ->
+            val m = g.optJSONArray("m") ?: JSONArray()
+            Gratificado(d, g.optString("e"), g.optString("s"), g.optString("l"), (0 until m.length()).map { m.optString(it) }, "")
+        } }
+    }
+
+    /** Na lista de gratificados do dia, troca um número por outro (no gratificado com estas horas). */
+    private fun trocarNaLista(d: LocalDate, e: String, s: String, de: String, para: String) {
+        val o = try { JSONObject(prefs.getString("gratificadosTodos", "{}") ?: "{}") } catch (ex: Exception) { return }
+        val a = o.optJSONArray(d.toString()) ?: return
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { g ->
+            if (g.optString("e") == e && g.optString("s") == s) {
+                val m = g.optJSONArray("m") ?: JSONArray()
+                g.put("m", JSONArray((0 until m.length()).map { m.optString(it) }.map { if (it == de) para else it }))
+            }
+        }
+        prefs.edit().putString("gratificadosTodos", o.toString()).apply()
+    }
+
+    /**
+     * "Faço eu este gratificado": fico eu no lugar do colega (com = número dele).
+     * Fica no meu dia como gratificado, marcado como troca, e na escala de todos apareço eu em vez dele.
+     */
+    fun trocarGratificado(g: Gratificado, com: String, avisar: Boolean = true) {
+        val meu = numeroEscala.trim()
+        val ctx = getApplication<Application>()
+        val mil = g.militares.map { if (it == com) meu else it }.let { if (meu in it) it else it + meu }
+        Alertas.mudarExtra(ctx, g.data, "Gratificado", true, g.entrada, g.saida, g.local, mil)
+        Alertas.marcarTrocaGratificado(ctx, g.data, com)
+        trocarNaLista(g.data, g.entrada, g.saida, com, meu)
+        versaoExtras++
+        Alertas.agendar(ctx)
+        if (avisar) aviso = "Gratificado de ${dataCurta(g.data)}: fazes tu, em troca com ${nomeDoNumero(com)}."
+    }
+
+    /** Desfaz a troca: o gratificado volta para o colega e sai do meu dia. */
+    fun desfazerTrocaGratificado(d: LocalDate) {
+        val ctx = getApplication<Application>()
+        val com = Alertas.trocaGratificado(ctx, d) ?: return
+        val (e, s) = Alertas.extras(ctx, d).firstOrNull { it.first == "Gratificado" }?.let { it.second to it.third } ?: ("" to "")
+        trocarNaLista(d, e, s, numeroEscala.trim(), com)
+        Alertas.mudarExtra(ctx, d, "Gratificado", false, "", "")
+        versaoExtras++
+        Alertas.agendar(ctx)
+        aviso = "Troca desfeita: o gratificado de ${dataCurta(d)} volta a ser de ${nomeDoNumero(com)}."
+    }
+
     /** Gratificados de um dia: (horas e local, nomes dos militares). */
     fun gratificadosDoDia(d: LocalDate): List<Pair<String, List<String>>> {
         val o = try { JSONObject(prefs.getString("gratificadosTodos", "{}") ?: "{}") } catch (e: Exception) { return emptyList() }
@@ -1043,9 +1100,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Guarda os gratificados escolhidos como "serviço a mais" nesses dias. */
-    fun guardarGratificados(l: List<Gratificado>) {
-        l.forEach { g -> Alertas.mudarExtra(getApplication(), g.data, "Gratificado", true, g.entrada, g.saida, g.local, g.militares) }
+    /** Guarda os gratificados escolhidos como "serviço a mais" nesses dias (com troca, se escolhida: gratificado → colega). */
+    fun guardarGratificados(l: List<Gratificado>, trocas: Map<Gratificado, String> = emptyMap()) {
+        l.forEach { g ->
+            val com = trocas[g]
+            if (com != null) trocarGratificado(g, com, avisar = false)
+            else Alertas.mudarExtra(getApplication(), g.data, "Gratificado", true, g.entrada, g.saida, g.local, g.militares)
+        }
         versaoExtras++
         gratificadosLidos = null
         Alertas.agendar(getApplication())

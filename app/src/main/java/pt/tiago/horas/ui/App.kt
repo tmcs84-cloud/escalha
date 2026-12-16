@@ -672,7 +672,7 @@ private fun Calendario(vm: AppViewModel, mes: YearMonth) {
                         } else {
                             val d = mes.atDay(n)
                             CelulaDia(d, vm.dia(d), vm.previsto(d) != null, d == hoje, Modifier.weight(1f), vm.eFolga(d), vm.turno(d), vm.previsto(d)?.notas?.isNotBlank() == true || vm.notaSolta(d).isNotBlank() || vm.notasCalDia(d).isNotEmpty(),
-                                vm.extras(d).joinToString("") { "+" + it.first.take(1) },
+                                vm.extras(d).joinToString("") { "+" + it.first.take(1) + if (it.first == "Gratificado" && vm.trocaGratificado(d) != null) "⇄" else "" },
                                 vm.horasPrevisto(d)?.let { (e, s) -> "${horaCurta(e)}-${horaCurta(s)}" } ?: "",
                                 troca = vm.trocaDoDia(d) != null) { vm.abrir(d) }
                         }
@@ -1912,6 +1912,15 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                     BotaoHora("Saída", s0, Modifier.weight(1f)) { mudarEx(tipo, e0, it) }
                 }
                 val (local, cols) = vm.detalheExtra(d, tipo)
+                if (tipo == "Gratificado") vm.trocaGratificado(d)?.let { com ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CorTroca.copy(alpha = 0.15f))
+                        .border(1.5.dp, CorTroca, RoundedCornerShape(10.dp)).padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("⇄ Gratificado trocado com ${vm.nomeDoNumero(com)}", Modifier.weight(1f),
+                            color = Color(0xFF5D2A00), fontWeight = FontWeight.SemiBold)
+                        TextButton(onClick = { vm.desfazerTrocaGratificado(d) }) { Text("Desfazer troca", color = CorPorPagar) }
+                    }
+                }
                 if (local.isNotBlank()) Text("📍 $local", style = MaterialTheme.typography.bodyMedium)
                 cols.filter { it != vm.numeroEscala }.takeIf { it.isNotEmpty() }?.let { c ->
                     Text("Com: " + c.sortedBy { it.toIntOrNull() ?: 0 }.joinToString(", ") { vm.nomeDoNumero(it) }, style = MaterialTheme.typography.bodyMedium)
@@ -2286,20 +2295,24 @@ private fun Pesquisa(vm: AppViewModel) {
 
 /* ---------------- folha dos gratificados ---------------- */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DialogoGratificados(vm: AppViewModel, lista: List<Gratificado>) {
     val meu = vm.numeroEscala.trim()
     val meus = lista.filter { meu in it.militares }
     // Por defeito, só os gratificados em que estou (podes escolher outros).
     var escolhidos by remember(lista) { mutableStateOf(meus.toSet()) }
+    // Gratificados que faço por troca: gratificado → número do colega que o devia fazer.
+    var trocas by remember(lista) { mutableStateOf(mapOf<Gratificado, String>()) }
     AlertDialog(
         onDismissRequest = { vm.gratificadosLidos = null },
         title = { Text("Gratificados") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (meus.isEmpty()) "Encontrei ${lista.size} gratificado(s), mas o teu número ($meu) não aparece em nenhum. Podes escolher à mão."
-                    else "Estás em ${meus.size} de ${lista.size}. Marca os que queres guardar.",
+                    (if (meus.isEmpty()) "Encontrei ${lista.size} gratificado(s), mas o teu número ($meu) não aparece em nenhum. Podes escolher à mão."
+                    else "Estás em ${meus.size} de ${lista.size}. Marca os que queres guardar.") +
+                        " Se fores fazer o gratificado de um colega (troca), toca no nome dele.",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2316,8 +2329,24 @@ private fun DialogoGratificados(vm: AppViewModel, lista: List<Gratificado>) {
                             Column(Modifier.weight(1f)) {
                                 Text("${dataCurta(g.data)} · ${g.entrada}–${g.saida}", fontWeight = FontWeight.Bold)
                                 if (g.local.isNotBlank()) Text("📍 ${g.local}", style = MaterialTheme.typography.bodySmall)
-                                Text(g.militares.joinToString(", ") { if (it == meu) "eu" else vm.nomeDoNumero(it) },
+                                if (meu in g.militares) Text(g.militares.joinToString(", ") { if (it == meu) "eu" else vm.nomeDoNumero(it) },
                                     style = MaterialTheme.typography.bodySmall)
+                                else FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    g.militares.forEach { n ->
+                                        val esc = trocas[g] == n
+                                        Text((if (esc) "⇄ eu em vez de " else "") + vm.nomeDoNumero(n),
+                                            Modifier.clip(RoundedCornerShape(8.dp))
+                                                .background(if (esc) CorTroca else MaterialTheme.colorScheme.surface)
+                                                .border(1.dp, if (esc) CorTroca else MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    trocas = if (esc) trocas - g else trocas + (g to n)
+                                                    if (!esc) escolhidos = escolhidos + g
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            color = if (esc) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                         }
                     }
@@ -2325,7 +2354,7 @@ private fun DialogoGratificados(vm: AppViewModel, lista: List<Gratificado>) {
             }
         },
         confirmButton = {
-            TextButton(enabled = escolhidos.isNotEmpty(), onClick = { vm.guardarGratificados(escolhidos.toList()) }) { Text("Guardar") }
+            TextButton(enabled = escolhidos.isNotEmpty(), onClick = { vm.guardarGratificados(escolhidos.toList(), trocas.filterKeys { it in escolhidos }) }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = { vm.gratificadosLidos = null }) { Text("Cancelar") } }
     )
@@ -2599,10 +2628,22 @@ private fun PrevisaoDoDia(d: LocalDate) {
 }
 
 /** Escala de toda a gente num dia: setas ou deslizar o dedo para passar ao dia anterior/seguinte. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DialogoEscalaTodos(vm: AppViewModel, inicio: LocalDate, fechar: () -> Unit) {
     var dv by remember(inicio) { mutableStateOf(inicio) }
     var arrasto by remember { mutableStateOf(0f) }
+    var trocarGrat by remember { mutableStateOf<Pair<Gratificado, String>?>(null) }
+    trocarGrat?.let { (g, n) ->
+        AlertDialog(
+            onDismissRequest = { trocarGrat = null },
+            title = { Text("Fazer tu este gratificado?") },
+            text = { Text("${dataCurta(g.data)} ${g.data.year} · ${g.entrada}–${g.saida}" + (if (g.local.isNotBlank()) " · ${g.local}" else "") +
+                    "\n\nFicas tu no lugar de ${vm.nomeDoNumero(n)}. O gratificado passa para o teu dia, marcado como troca.") },
+            confirmButton = { TextButton(onClick = { vm.trocarGratificado(g, n); trocarGrat = null }) { Text("Faço eu") } },
+            dismissButton = { TextButton(onClick = { trocarGrat = null }) { Text("Cancelar") } }
+        )
+    }
     AlertDialog(
         onDismissRequest = fechar,
         title = {
@@ -2641,10 +2682,26 @@ private fun DialogoEscalaTodos(vm: AppViewModel, inicio: LocalDate, fechar: () -
                         Text(nome, fontWeight = if (nome == "eu") FontWeight.Bold else FontWeight.Normal)
                     }
                 }
-                vm.gratificadosDoDia(dv).forEach { (onde, ms) ->
+                val meu = vm.numeroEscala.trim()
+                vm.gratificadosDoDiaLista(dv).forEach { g ->
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                    Text("Gratificado $onde", fontWeight = FontWeight.Bold, color = CorServico)
-                    Text(ms.joinToString(", "))
+                    Text("Gratificado ${g.entrada}–${g.saida}" + (if (g.local.isNotBlank()) " · ${g.local}" else ""),
+                        fontWeight = FontWeight.Bold, color = CorServico)
+                    if (meu in g.militares) {
+                        Text(g.militares.joinToString(", ") { if (it == meu) "eu" else vm.nomeDoNumero(it) })
+                        if (vm.trocaGratificado(dv) != null) Text("⇄ por troca com ${vm.nomeDoNumero(vm.trocaGratificado(dv)!!)}",
+                            color = CorTroca, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            g.militares.forEach { n ->
+                                Text(vm.nomeDoNumero(n), Modifier.clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                    .clickable { trocarGrat = g to n }.padding(horizontal = 8.dp, vertical = 4.dp))
+                            }
+                        }
+                        Text("Toca no colega para fazeres tu o gratificado dele (troca).",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 Text("Desliza para o lado para mudar de dia.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))

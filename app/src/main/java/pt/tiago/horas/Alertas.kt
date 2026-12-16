@@ -60,6 +60,26 @@ object Alertas {
         prefs(ctx).edit().putString("extras", o.toString()).apply()
     }
 
+    /** Gratificado feito por troca: número do colega que o devia fazer (null = não é troca). */
+    fun trocaGratificado(ctx: Context, d: LocalDate): String? {
+        val o = try { JSONObject(prefs(ctx).getString("extras", "{}") ?: "{}") } catch (e: Exception) { return null }
+        val a = o.optJSONArray(d.toString()) ?: return null
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { x ->
+            if (x.optString("t") == "Gratificado") return x.optString("tr").takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    /** Marca (ou tira, com null) a troca no gratificado desse dia. */
+    fun marcarTrocaGratificado(ctx: Context, d: LocalDate, com: String?) {
+        val o = try { JSONObject(prefs(ctx).getString("extras", "{}") ?: "{}") } catch (e: Exception) { return }
+        val a = o.optJSONArray(d.toString()) ?: return
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { x ->
+            if (x.optString("t") == "Gratificado") { if (com == null) x.remove("tr") else x.put("tr", com) }
+        }
+        prefs(ctx).edit().putString("extras", o.toString()).apply()
+    }
+
     /** Local e números dos colegas de um serviço a mais (vindos da folha dos gratificados). */
     fun detalheExtra(ctx: Context, d: LocalDate, tipo: String): Pair<String, List<String>> {
         val o = try { JSONObject(prefs(ctx).getString("extras", "{}") ?: "{}") } catch (e: Exception) { return "" to emptyList() }
@@ -281,7 +301,8 @@ object Alertas {
             val (local, cols) = detalheExtra(ctx, d, tipo)
             linhas += "+ $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das ${h(e)} às ${h(s, saida = true)}" else "") +
                 (if (local.isNotBlank()) " em $local" else "") +
-                (cols.filter { it != numero }.takeIf { it.isNotEmpty() }?.let { c -> " (com " + juntar(c.map { nomeDoNumero(ctx, it) }) + ")" } ?: "")
+                (cols.filter { it != numero }.takeIf { it.isNotEmpty() }?.let { c -> " (com " + juntar(c.map { nomeDoNumero(ctx, it) }) + ")" } ?: "") +
+                (if (tipo == "Gratificado") trocaGratificado(ctx, d)?.let { " ⇄ troca com ${nomeDoNumero(ctx, it)}" } ?: "" else "")
         }
         trocaDoDia(ctx, d)?.let { com -> linhas += "🔁 Troca com $com" }
         return tituloDia(d) to linhas.joinToString("\n")
