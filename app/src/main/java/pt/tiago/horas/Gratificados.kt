@@ -25,7 +25,9 @@ data class Gratificado(
     val saida: String,
     val local: String,
     val militares: List<String>,
-    val obs: String
+    val obs: String,
+    /** Nomes que vêm ao lado dos números na folha (número → nome), quando os há. */
+    val nomes: Map<String, String> = emptyMap()
 )
 
 /**
@@ -81,6 +83,12 @@ object Gratificados {
 
     private fun hora(h: String, m: String?) = "%02d:%02d".format(h.toInt() % 24, (m?.toIntOrNull() ?: 0))
 
+    private val CARGOS = setOf("guarda", "cabo", "sargento", "cmdt", "comandante", "militar", "militares", "posto", "gnr", "data",
+        "entidade", "local", "horario", "horário", "patrulha", "obs", "sr", "sra", "tenente", "alferes", "capitao", "capitão", "principal",
+        "chefe", "ajudante", "mor", "cab", "gd", "sarg")
+    private fun eCargo(p: String) = p.lowercase() in CARGOS || CABECALHO.matches(p)
+    private fun bonito(p: String) = p.lowercase().replaceFirstChar { it.uppercase() }
+
     fun ler(texto: String): List<Gratificado> {
         // Divide em blocos pelo cabeçalho "DATA".
         val blocos = texto.split(Regex("""(?m)^\s*DATA\b""")).drop(if (texto.trimStart().startsWith("DATA")) 0 else 1)
@@ -108,11 +116,22 @@ object Gratificados {
             val obsR = Regex("""\b[A-Za-z]\s?\d{4,}\b""")
             val obs = obsR.findAll(b).joinToString(" ") { it.value }
             b = b.replace(obsR, " ")
+            // Nomes ao lado dos números (ex.: "Pereira 727" ou "727 Pereira").
+            val nomes = mutableMapOf<String, String>()
+            val palavra = """([A-ZÀ-Ý][a-zà-ÿ]{2,}|[A-ZÀ-Ý]{3,})"""
+            Regex("""$palavra\s*[-–(]?\s*(\d{3})\b""").findAll(b).forEach { m ->
+                val nome = m.groupValues[1]
+                if (!eCargo(nome)) nomes.putIfAbsent(m.groupValues[2], bonito(nome))
+            }
+            Regex("""\b(\d{3})\s*[-–)]?\s*$palavra""").findAll(b).forEach { m ->
+                val nome = m.groupValues[2]
+                if (!eCargo(nome)) nomes.putIfAbsent(m.groupValues[1], bonito(nome))
+            }
             val nums = Regex("""\b\d{3}\b""")
             val militares = nums.findAll(b).map { it.value }.distinct().sortedBy { it.toInt() }.toList() // por ordem de número
             b = b.replace(nums, " ").replace(CABECALHO, " ")
             val partes = b.lines().map { it.replace(Regex("""\s+"""), " ").trim() }.filter { it.length >= 2 }.distinct()
-            out.add(Gratificado(data, entrada, saida, partes.joinToString(" · "), militares, obs))
+            out.add(Gratificado(data, entrada, saida, partes.joinToString(" · "), militares, obs, nomes.filterKeys { it in militares }))
         }
         return out
     }

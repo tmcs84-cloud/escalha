@@ -34,6 +34,7 @@ object AlarmesNotas {
         val agora = System.currentTimeMillis()
         val marcados = mutableSetOf<String>()
         for (n in notas) {
+            if (!n.daApp) continue  // os eventos do Google Calendar já têm os avisos do próprio calendário
             val h = n.hora ?: continue
             val inicio = n.data.atTime(h).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
             for (m in n.avisos) {
@@ -85,7 +86,8 @@ object AlarmesNotas {
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE)
         val corpo = "${antesTxt(antes)}: $quando" + texto.lines().drop(1).joinToString("\n").let { if (it.isBlank()) "" else "\n$it" }
-        val n = NotificationCompat.Builder(ctx, Sons.canal(ctx, TipoSom.NOTAS))
+        val id = (i.getLongExtra("id", 0) * 31 + antes).hashCode()
+        val b = NotificationCompat.Builder(ctx, Sons.canal(ctx, TipoSom.NOTAS))
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(titulo)
             .setContentText(corpo)
@@ -93,9 +95,9 @@ object AlarmesNotas {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(abrir)
-            .setAutoCancel(true)
-            .build()
-        try { NotificationManagerCompat.from(ctx).notify((i.getLongExtra("id", 0) * 31 + antes).hashCode(), n) } catch (_: SecurityException) {}
+        // Fica na barra e no ecrã bloqueado até carregar em "Entendi".
+        val n = Avisos.fixa(b, ctx, id).build()
+        try { NotificationManagerCompat.from(ctx).notify(id, n) } catch (_: SecurityException) {}
     }
 }
 

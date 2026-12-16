@@ -181,7 +181,7 @@ fun numeroCampo(v: Double): String =
 
 fun dataOuNull(s: String): LocalDate? = try { LocalDate.parse(s.trim()) } catch (e: Exception) { null }
 
-private val fmtLonga = DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", PT)
+private val fmtLonga = DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM 'de' yyyy", PT)
 private val fmtMes = DateTimeFormatter.ofPattern("MMMM 'de' yyyy", PT)
 private val fmtCurta = DateTimeFormatter.ofPattern("d MMM", PT)
 

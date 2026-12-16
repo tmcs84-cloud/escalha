@@ -70,17 +70,31 @@ object Alertas {
         return "" to emptyList()
     }
 
-    /** Número → "Nome número", a partir das escalas importadas (ex.: "123" → "Silva 123"). */
+    /**
+     * Número → "Nome número" (ex.: "918" → "Santos 918"): procura nas escalas importadas
+     * e, se não estiver lá, nos nomes guardados de escalas antigas e das folhas dos gratificados.
+     */
     fun nomeDoNumero(ctx: Context, numero: String): String {
-        val o = try { JSONObject(prefs(ctx).getString("colegas", "{}") ?: "{}") } catch (e: Exception) { return numero }
+        val n = numero.trim()
+        val o = try { JSONObject(prefs(ctx).getString("colegas", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
         for (k in o.keys()) {
             val a = o.optJSONArray(k) ?: continue
             for (i in 0 until a.length()) {
                 val r = a.optJSONArray(i)?.optString(0) ?: continue
-                if (r == numero || r.endsWith(" $numero")) return r
+                if (r == n || r.endsWith(" $n")) return r
             }
         }
-        return numero
+        val nomes = try { JSONObject(prefs(ctx).getString("nomesMilitares", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        nomes.optString(n).takeIf { it.isNotBlank() }?.let { return "$it $n" }
+        return n
+    }
+
+    /** Guarda nomes de militares (número → nome) para sempre, para aparecerem com nome mesmo fora da escala do mês. */
+    fun guardarNomes(ctx: Context, m: Map<String, String>) {
+        if (m.isEmpty()) return
+        val o = try { JSONObject(prefs(ctx).getString("nomesMilitares", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        m.forEach { (num, nome) -> if (num.isNotBlank() && nome.isNotBlank()) o.put(num.trim(), nome.trim()) }
+        prefs(ctx).edit().putString("nomesMilitares", o.toString()).apply()
     }
 
     /* ---------- colegas ---------- */
@@ -99,6 +113,10 @@ object Alertas {
             o.put(d.toString(), a)
         }
         prefs(ctx).edit().putString("colegas", o.toString()).apply()
+        // "Santos 918" → 918 = Santos (fica guardado mesmo depois de o mês sair).
+        guardarNomes(ctx, todos.values.flatten().mapNotNull { (nome, _) ->
+            Regex("""^(.*\S)\s+(\d{3,4})$""").find(nome.trim())?.let { it.groupValues[2] to it.groupValues[1] }
+        }.toMap())
     }
 
     /** Como está no PDF (sem trocas). */
@@ -139,9 +157,9 @@ object Alertas {
         return l.map { if (it.first == com && cod.isNotBlank()) it.first to cod else it }
     }
 
-    private fun numeroTurno(cod: String) = Regex("""(?:PO|AT)([123])""").find(cod.uppercase().replace(" ", ""))?.groupValues?.get(1)
+    private fun numeroTurno(cod: String) = Regex("""(?:PO|AT)([123])""").find(Codigos.slot(cod))?.groupValues?.get(1)
 
-    /** Ex.: "AT3: Silva 123 · PO3: Costa 456". null se não houver escala com colegas para esse dia. */
+    /** Ex.: "AT3: Santos 918 · PO3: Gonçalves 986". null se não houver escala com colegas para esse dia. */
     fun colegasTxt(ctx: Context, d: LocalDate, meuNumero: String, meu: DiaEscala?): String? {
         if (meu == null || meu.codigo == FERIAS || meu.codigo == FOLGA_EXTRA) return null
         val outros = todosDoDia(ctx, d).filter { !it.first.endsWith(" ${meuNumero.trim()}") && it.first != meuNumero.trim() }
@@ -155,7 +173,7 @@ object Alertas {
 
     /**
      * Uma linha por pessoa, para o quadro da GNR, a começar por mim ("eu").
-     * Ex.: ["AT3: eu", "PO3: Costa 456", "PO3: Silva 123"]. null se não houver escala com colegas.
+     * Ex.: ["AT3: eu", "PO3: Soares 530", "PO3: Santos 918"]. null se não houver escala com colegas.
      */
     fun colegasLinhas(ctx: Context, d: LocalDate, meuNumero: String, meu: DiaEscala?): List<String>? =
         linhasDe(todosDoDia(ctx, d), meuNumero, meu)
@@ -183,7 +201,7 @@ object Alertas {
 
     /* ---------- texto do alerta ---------- */
 
-    private fun lerTurno(ctx: Context, d: LocalDate): DiaEscala? {
+    fun lerTurno(ctx: Context, d: LocalDate): DiaEscala? {
         val o = try { JSONObject(prefs(ctx).getString("turnos", "{}") ?: "{}") } catch (e: Exception) { return null }
         val t = o.optJSONObject(d.toString()) ?: return null
         return DiaEscala(d, t.optString("c"), t.optString("e"), t.optString("s"))
@@ -197,36 +215,76 @@ object Alertas {
         return "${horas}h" + if (mm == "00") "" else mm
     }
 
-    /** (título, texto) do alerta para o dia d; null se não houver nada a dizer. */
+    /** "Amanhã, quarta-feira 16/12/2026" (ou "Hoje, …"). */
+    fun tituloDia(d: LocalDate): String {
+        val semana = d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-PT"))
+        val data = "%02d/%02d/%d".format(d.dayOfMonth, d.monthValue, d.year)
+        val hoje = LocalDate.now()
+        return when (d) {
+            hoje.plusDays(1) -> "Amanhã, $semana $data"
+            hoje -> "Hoje, $semana $data"
+            else -> semana.replaceFirstChar { it.uppercase() } + " $data"
+        }
+    }
+
+    private fun agrupar(l: List<Pair<String, String>>) =
+        l.groupBy { it.second }.toSortedMap().map { (cod, g) -> "$cod: " + juntar(g.map { it.first }) }.joinToString(" · ")
+
+    /**
+     * (título, texto) do alerta para o dia d; null se não houver nada a dizer.
+     * 1.ª linha (título): "Amanhã, quarta-feira 16/12/2026"
+     * 2.ª linha: o AT  (ex.: "AT3 das 16h às 24h", ou "AT3: Gonçalves 986" se eu for o PO)
+     * 3.ª linha: o PO  (ex.: "Com: PO3: Soares 530 e Santos 918", ou "PO3 das 16h às 24h" se eu for o PO)
+     */
     fun texto(ctx: Context, d: LocalDate): Pair<String, String>? {
+        Codigos.carregar(ctx)
         val p = prefs(ctx)
         val numero = p.getString("numeroEscala", NUMERO_PADRAO) ?: NUMERO_PADRAO
         val t = lerTurno(ctx, d)
         val folgaSeq = t == null && Folgas.eFolga(d, Folgas.ler(p.getString("segundasFolga", null)))
-        val semana = d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-PT"))
-        val quando = "Amanhã, $semana ${"%02d/%02d".format(d.dayOfMonth, d.monthValue)}"
-        val o_que = when {
-            t == null -> if (folgaSeq) "folga" else if (extras(ctx, d).isEmpty()) return null else ""
-            t.trabalha -> "${t.codigo} das ${h(t.entrada)} às ${h(t.saida, saida = true)}"
-            t.eFerias -> "férias"
-            t.codigo == FOLGA_EXTRA -> "folga extra"
-            else -> "folga (${t.codigo})"
-        }
         val ex = extras(ctx, d)
-        val col = colegasTxt(ctx, d, numero, t)
-        val extraTxt = ex.joinToString("") { (tipo, e, s) ->
+        if (t == null && !folgaSeq && ex.isEmpty()) return null
+        val linhas = mutableListOf<String>()
+        val horas = if (t?.trabalha == true) " das ${h(t.entrada)} às ${h(t.saida, saida = true)}" else ""
+        val n = t?.let { numeroTurno(it.codigo) }
+        val cod = t?.codigo?.uppercase()?.replace(" ", "") ?: ""
+        when {
+            t != null && t.trabalha && n != null -> {
+                val outros = todosDoDia(ctx, d).filter { !it.first.endsWith(" ${numero.trim()}") && it.first != numero.trim() }
+                    .filter { numeroTurno(it.second) == n }
+                val ats = outros.filter { Codigos.slot(it.second).startsWith("AT") }
+                val pos = outros.filter { Codigos.slot(it.second).startsWith("PO") }
+                if (Codigos.slot(cod).startsWith("AT")) {
+                    linhas += "${t.codigo}$horas" + if (ats.isNotEmpty()) " (também ${agrupar(ats)})" else ""
+                    linhas += if (pos.isNotEmpty()) "Com: ${agrupar(pos)}" else if (outros.isEmpty() && todosDoDia(ctx, d).isEmpty())
+                        "Sem colegas na escala (importa o PDF do mês para os ver)." else "Sem PO neste turno"
+                } else {
+                    linhas += if (ats.isNotEmpty()) "${agrupar(ats)}$horas" else "Sem AT neste turno"
+                    linhas += "${t.codigo}$horas (eu)" + if (pos.isNotEmpty()) ", com ${agrupar(pos)}" else ""
+                }
+            }
+            t != null && t.trabalha -> {
+                linhas += "${t.codigo}$horas"
+                colegasTxt(ctx, d, numero, t)?.let { linhas += "Com: $it" }
+            }
+            t != null -> {
+                linhas += when {
+                    t.eFerias -> "Férias"
+                    t.codigo == FOLGA_EXTRA -> "Folga extra"
+                    else -> "Folga (${t.codigo})"
+                }
+                colegasTxt(ctx, d, numero, t)?.let { linhas += "Também de folga: $it" } ?: run { if (ex.isEmpty()) linhas += "Bom descanso." }
+            }
+            folgaSeq -> { linhas += "Folga"; if (ex.isEmpty()) linhas += "Bom descanso." }
+        }
+        ex.forEach { (tipo, e, s) ->
             val (local, cols) = detalheExtra(ctx, d, tipo)
-            " + $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das ${h(e)} às ${h(s, saida = true)}" else "") +
+            linhas += "+ $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das ${h(e)} às ${h(s, saida = true)}" else "") +
                 (if (local.isNotBlank()) " em $local" else "") +
                 (cols.filter { it != numero }.takeIf { it.isNotEmpty() }?.let { c -> " (com " + juntar(c.map { nomeDoNumero(ctx, it) }) + ")" } ?: "")
         }
-        val o_que2 = if (t == null && !folgaSeq && ex.isNotEmpty()) extraTxt.removePrefix(" + ") else o_que + extraTxt
-        val corpo = when {
-            col == null -> if (t?.trabalha == true) "Sem colegas na escala (importa o PDF do mês para os ver)." else "Bom descanso."
-            t?.trabalha == true -> "Com: $col"
-            else -> "Também de folga: $col"
-        }
-        return "$quando: $o_que2" to corpo
+        trocaDoDia(ctx, d)?.let { com -> linhas += "🔁 Troca com $com" }
+        return tituloDia(d) to linhas.joinToString("\n")
     }
 
     /* ---------- notificação ---------- */
@@ -242,17 +300,19 @@ object Alertas {
         val abrir = PendingIntent.getActivity(ctx, 0,
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE)
-        val n = NotificationCompat.Builder(ctx, canal(ctx))
+        val id = d.toEpochDay().toInt()
+        // O alerta do dia anterior já não interessa: sai (com a previsão desse dia).
+        Avisos.tirar(ctx, id - 1); Avisos.tirar(ctx, id - 1 + 500_000)
+        val b = NotificationCompat.Builder(ctx, canal(ctx))
             .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
             .setContentTitle(titulo)
-            .setContentText(corpo)
+            .setContentText(corpo.lines().first())
             .setStyle(NotificationCompat.BigTextStyle().bigText(corpo))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(abrir)
-            // Fica no telemóvel até o Tiago a apagar (deslizar para o lado).
-            .setAutoCancel(false)
-            .build()
-        return try { NotificationManagerCompat.from(ctx).notify(d.toEpochDay().toInt(), n); true } catch (e: SecurityException) { false }
+        // Fica na barra e no ecrã bloqueado até carregar em "Entendi".
+        val n = Avisos.fixa(b, ctx, id).build()
+        return try { NotificationManagerCompat.from(ctx).notify(id, n); true } catch (e: SecurityException) { false }
     }
 
     /* ---------- agendamento ---------- */
@@ -275,11 +335,15 @@ object Alertas {
     }
 }
 
-/** Às 18h: mostra o serviço de amanhã e marca o alerta do dia seguinte. Também volta a marcar depois de reiniciar o telemóvel. */
+/** Às 18h: mostra o serviço de amanhã, pede a previsão do tempo e marca o alerta do dia seguinte. Também volta a marcar depois de reiniciar o telemóvel. */
 class AlertaReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) {
-            Alertas.mostrar(ctx, LocalDate.now().plusDays(1))
+            val amanha = LocalDate.now().plusDays(1)
+            // O alerta do turno sai sempre, mesmo sem internet.
+            if (Alertas.mostrar(ctx, amanha)) Previsao.alertaMostrado(ctx, amanha)
+            // A previsão do tempo vem quando houver internet (logo, se já houver).
+            Previsao.pedir(ctx, amanha)
         }
         Alertas.agendar(ctx)
     }

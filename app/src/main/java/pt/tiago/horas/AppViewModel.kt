@@ -166,6 +166,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 aplicar(api().call(acao, paraEnviar(acao, p)))
                 semRede = false
+                if (acao == "anexo") apagarCopia(p)
                 return true
             } catch (e: SemRedeException) {
                 semRede = true
@@ -242,11 +243,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Envia para a folha as alterações feitas sem internet. Para ao primeiro sinal de falta de rede. */
-    /** Arrumação ao abrir: apaga as cópias antigas da escala e dos gratificados, que nunca eram usadas. */
+    /** O ficheiro já está no Google Drive: apaga a cópia do telemóvel para a app não engordar. */
+    private fun apagarCopia(p: JSONObject?) {
+        val c = p?.optString("caminho") ?: return
+        if (c.isNotBlank()) try { java.io.File(c).delete() } catch (_: Exception) {}
+    }
+
+    /**
+     * Arrumação ao abrir: apaga as cópias de ficheiros que já não fazem falta
+     * (já foram para o Drive, ou, na Escalha, cópias antigas que nunca eram usadas).
+     * Fica só o que ainda está à espera de internet para ir para o Drive.
+     */
     private fun limparCopias() {
         val ctx = getApplication<Application>()
+        val emEspera = fila.mapNotNull { it.optJSONObject("p")?.optString("caminho")?.takeIf { c -> c.isNotBlank() } }.toSet()
+        val limite = System.currentTimeMillis() - 10 * 60 * 1000L
         viewModelScope.launch(Dispatchers.IO) {
-            java.io.File(ctx.filesDir, "anexos").listFiles()?.forEach { f -> if (f.isFile) try { f.delete() } catch (_: Exception) {} }
+            java.io.File(ctx.filesDir, "anexos").listFiles()?.forEach { f ->
+                if (f.isFile && f.absolutePath !in emEspera && f.lastModified() < limite) try { f.delete() } catch (_: Exception) {}
+            }
+            // Escalha leve: imagens da previsão de dias que já passaram e fotos tiradas para ler (já lidas).
+            val hoje = java.time.LocalDate.now()
+            java.io.File(ctx.filesDir, "previsao").listFiles()?.forEach { f ->
+                val dia = try { java.time.LocalDate.parse(f.nameWithoutExtension) } catch (_: Exception) { null }
+                if (dia == null || dia.isBefore(hoje)) try { f.delete() } catch (_: Exception) {}
+            }
+            java.io.File(ctx.cacheDir, "fotos").listFiles()?.forEach { f ->
+                if (f.isFile && f.lastModified() < limite) try { f.delete() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -259,6 +283,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val item = resto.first()
                 try {
                     ultima = api().call(item.optString("acao"), paraEnviar(item.optString("acao"), item.optJSONObject("p") ?: JSONObject()))
+                    if (item.optString("acao") == "anexo") apagarCopia(item.optJSONObject("p"))
                 } catch (e: SemRedeException) {
                     semRede = true
                     break
@@ -292,10 +317,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         try { rede?.unregisterNetworkCallback(avisoRede) } catch (_: Exception) {}
+        try { getApplication<Application>().contentResolver.unregisterContentObserver(observadorCal) } catch (_: Exception) {}
         super.onCleared()
     }
 
     init {
+        Codigos.carregar(getApplication())
         limparCopias()
         if (configurado) {
             // Mostra logo os últimos dados guardados no telemóvel (servem sem internet)…
@@ -328,7 +355,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ---------- cópia dos dados da GNR na folha (para recuperar ao reinstalar) ---------- */
 
-    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro")
+    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares")
     private var aRestaurar = false
     private var copiaJob: kotlinx.coroutines.Job? = null
 
@@ -354,20 +381,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun vazio(v: String?) = v.isNullOrBlank() || v == "{}" || v == "[]"
 
     /** App nova (ou reinstalada): vai buscar à folha os dados da GNR que o telemóvel não tem. */
-    private fun restaurarGnr(local: JSONObject?) {
-        if (local == null) return
+    private fun restaurarGnr(local: JSONObject?, forcar: Boolean = false): Boolean {
+        if (local == null) return false
         val ed = prefs.edit()
         var algum = false
         for (k in CHAVES_GNR) {
             val doServidor = local.optString(k)
             val aqui = prefs.getString(k, null)
             // As tarefas só vêm da folha quando o telemóvel nunca as teve (se apagares todas, não voltam).
-            val podeRepor = if (k == Tarefas.CHAVE) !prefs.contains(k) else vazio(aqui) || (k == "numeroEscala" && !prefs.contains(k))
+            val podeRepor = forcar || (if (k == Tarefas.CHAVE) !prefs.contains(k) else vazio(aqui) || (k == "numeroEscala" && !prefs.contains(k)))
             if (!vazio(doServidor) && podeRepor) {
                 ed.putString(k, doServidor); algum = true
             }
         }
-        if (!algum) return
+        if (!algum) return false
         aRestaurar = true
         ed.commit()
         turnos = lerTurnos()
@@ -380,7 +407,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         aRestaurar = false
         Alertas.agendar(getApplication())
         Tarefas.reagendar(getApplication(), tarefas)
-        aviso = "Dados recuperados da folha (GNR e tarefas)."
+        AvisoMuros.reagendar(getApplication())
+        aviso = "Dados recuperados do Google Drive (escalas, trocas, gratificados e tarefas)."
+        return true
+    }
+
+    /**
+     * "Recuperar do Google Drive": vai buscar à folha (no Drive) a cópia de tudo o que a app guarda no telemóvel
+     * (escalas, colegas, trocas, gratificados, tarefas, quadrados…), as horas, pagamentos e notas,
+     * e volta a ler as notas do Google Calendar. Substitui o que está no telemóvel.
+     */
+    fun recuperarTudo() {
+        if (!configurado) { erro = "Primeiro liga a app à folha (URL e chave)."; return }
+        viewModelScope.launch {
+            ocupado = "A recuperar do Google Drive…"
+            try {
+                if (fila.isNotEmpty()) sincronizarFila()
+                val r = api().call("tudo")
+                aplicar(r, guardarCopia = true)
+                val repos = restaurarGnr(r.optJSONObject("local"), forcar = true)
+                recarregarNotasCal()
+                aviso = if (repos) "Tudo recuperado do Google Drive: escalas, trocas, gratificados, tarefas, horas e notas."
+                else "Não havia cópia da GNR na folha. Horas, pagamentos e notas foram atualizados."
+            } catch (e: SemRedeException) {
+                erro = "Sem internet. Tenta outra vez quando houver rede."
+            } catch (e: Exception) {
+                erro = e.message
+            } finally {
+                ocupado = null
+            }
+        }
     }
 
     private fun aplicar(r: JSONObject, guardarCopia: Boolean = true) {
@@ -428,6 +484,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 erro = "Calendário: ${e.message ?: e.javaClass.simpleName}"
             }
         }
+    }
+
+    /*
+     * Quando o calendário do telemóvel muda (ex.: uma nota posta no Google Calendar que acabou de
+     * sincronizar), a app volta a ler as notas sozinha, sem ser preciso fechar e abrir.
+     */
+    private var esperaCal: kotlinx.coroutines.Job? = null
+    private val observadorCal = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            esperaCal?.cancel()
+            esperaCal = viewModelScope.launch { delay(1500); recarregarNotasCal() }
+        }
+    }
+
+    init {
+        try {
+            getApplication<Application>().contentResolver.registerContentObserver(
+                android.provider.CalendarContract.Events.CONTENT_URI, true, observadorCal)
+        } catch (_: Exception) {}
     }
 
     fun guardarNotaCal(n: NotaCal) {
@@ -533,6 +608,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } })
         }
         prefs.edit().putString("gratificadosTodos", o.toString()).apply()
+        Alertas.guardarNomes(getApplication(), l.flatMap { it.nomes.entries }.associate { it.key to it.value })
     }
 
     /** Gratificados de um dia: (horas e local, nomes dos militares). */
@@ -700,7 +776,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ---------- escala da GNR (PDF) ---------- */
 
-    /** Número da pessoa na escala (ex.: 123). */
+    /** Número da pessoa na escala (ex.: 921). */
     var numeroEscala by mutableStateOf(prefs.getString("numeroEscala", NUMERO_PADRAO) ?: NUMERO_PADRAO)
         private set
 
@@ -717,7 +793,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val e = withContext(Dispatchers.IO) { Escala.ler(getApplication(), uri) }
                 if (!e.valida) throw Exception("Não encontrei os dias 1 a 31 neste PDF. É a escala da GNR?")
                 mesEscala = e.mes ?: mes
-                ficheiroImportado = null   // Na Escalha não se guarda cópia: só se leem os dados.
+                // Na Escalha não se guarda cópia: só se leem os dados.
+                ficheiroImportado = if (COLEGAS) null else try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
                 escala = e
             } catch (e: Exception) {
                 erro = "Não consegui ler a escala: ${e.message ?: e.javaClass.simpleName}"
@@ -768,7 +845,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun colegasLinhas(d: LocalDate): List<String>? = Alertas.colegasLinhas(getApplication(), d, numeroEscala, turno(d))
 
-    fun mostrarAlerta(d: LocalDate) = Alertas.mostrar(getApplication(), d)
+    /** "Ver o alerta deste dia": mostra o alerta e pede também a previsão do tempo (vem quando houver internet). */
+    fun mostrarAlerta(d: LocalDate): Boolean {
+        val ok = Alertas.mostrar(getApplication(), d)
+        if (ok) Previsao.alertaMostrado(getApplication(), d)
+        Previsao.pedir(getApplication(), d)
+        return ok
+    }
 
     /** Folga: o que a escala diz (DSO, DSC, DC, LF…); sem escala para esse dia, a sequência das folgas. */
     fun eFolga(d: LocalDate): Boolean = turno(d)?.let { !it.trabalha } ?: Folgas.eFolga(d, segundasFolga)
@@ -853,7 +936,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Volta ao que a escala em PDF dizia para esse dia (se houver); senão fica sem turno.
                 val doPdf = meuCodigoPdf(d)
                 if (doPdf != null && doPdf != FERIAS) {
-                    val n1 = Regex("""(?:PO|AT)([123])""").find(doPdf.uppercase())?.groupValues?.get(1)
+                    val n1 = Regex("""(?:PO|AT)([123])""").find(Codigos.slot(doPdf))?.groupValues?.get(1)
                     val (e, s) = when (n1) { "1" -> "00:00" to "08:00"; "2" -> "08:00" to "16:00"; "3" -> "16:00" to "00:00"; else -> "" to "" }
                     m[k] = DiaEscala(d, doPdf, e, s)
                 } else m.remove(k)
@@ -909,7 +992,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val txt = Gratificados.lerTexto(getApplication(), uri)
                 val eGratificados = Anexos.semAcentos(txt).contains("gratificado")
                 if (eGratificados || tipo.startsWith("image/")) {
-                    ficheiroImportado = null   // Na Escalha não se guarda cópia: só se leem os dados.
+                    // Na Escalha não se guarda cópia: só se leem os dados.
+                ficheiroImportado = if (COLEGAS) null else try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
                     val l = Gratificados.ler(txt)
                     if (l.isEmpty()) erro = "Não encontrei gratificados neste ficheiro (dia e horário)."
                     else { gratificadosLidos = l; guardarGratificadosTodos(l) }
@@ -945,7 +1029,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             ocupado = "A ler a folha dos gratificados…"
             try {
-                ficheiroImportado = null   // Na Escalha não se guarda cópia: só se leem os dados.
+                // Na Escalha não se guarda cópia: só se leem os dados.
+                ficheiroImportado = if (COLEGAS) null else try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
                 val txt = Gratificados.lerTexto(getApplication(), uri)
                 val l = Gratificados.ler(txt)
                 if (l.isEmpty()) erro = "Não encontrei gratificados nesta folha (dia e horário)."
@@ -987,6 +1072,79 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else o.put(d.toString(), JSONObject().put("e", entrada).put("s", saida))
         prefs.edit().putString("previstoHoras", o.toString()).apply()
         versaoPrev++
+        AvisoMuros.reagendar(getApplication())
+    }
+
+    /* ---------- muros: confirmar as horas previstas (vindo da notificação) ---------- */
+
+    /** "Sim, confirmo": as horas previstas passam a horas trabalhadas (e o dinheiro a receber atualiza). */
+    fun confirmarMuros(d: LocalDate) {
+        Avisos.tirar(getApplication(), AvisoMuros.idNotificacao(d))
+        if (dia(d) != null) { aviso = "${dataCurta(d)} já tinha horas guardadas."; abrir(d); return }
+        val (e, s) = AvisoMuros.previstos(getApplication())[d] ?: horasPrevisto(d) ?: run { abrir(d); return }
+        val notas = previsto(d)?.notas?.takeIf { it.isNotBlank() } ?: notaSolta(d)
+        val novo = Dia(data = d.toString(), me = e, ms = s, valorHora = valorHora, notas = notas)
+        definirHorasPrevisto(d, "", "")
+        guardar(novo, fechar = true)
+    }
+
+    /** "Alterar horas": abre o dia com as horas previstas já postas, para corrigir (ex.: 3 h em vez de 5 h). */
+    fun alterarMuros(d: LocalDate) {
+        Avisos.tirar(getApplication(), AvisoMuros.idNotificacao(d))
+        val ja = dia(d)
+        if (ja != null) { emEdicao = ja; return }
+        val (e, s) = AvisoMuros.previstos(getApplication())[d] ?: horasPrevisto(d) ?: ("" to "")
+        val notas = previsto(d)?.notas?.takeIf { it.isNotBlank() } ?: notaSolta(d)
+        emEdicao = Dia(data = d.toString(), me = e, ms = s, valorHora = valorHora, notas = notas)
+        aviso = "Corrige as horas que trabalhaste e carrega em Guardar."
+    }
+
+    /* ---------- horários dos quadrados AT/PO (podem ser mudados) ---------- */
+
+    var versaoHorasTurnos by mutableStateOf(0)
+        private set
+
+    /** Horário do quadrado (ex.: AT1 → 00:00–08:00), ou o que foi mudado à mão. */
+    fun horasTurno(cod: String): Pair<String, String> {
+        versaoHorasTurnos
+        val o = try { JSONObject(prefs.getString("horasTurnos", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        o.optJSONObject(cod)?.let { x -> if (x.optString("e").isNotBlank() && x.optString("s").isNotBlank()) return x.optString("e") to x.optString("s") }
+        return when (Regex("""([123])""").find(cod)?.value) {
+            "1" -> "00:00" to "08:00"; "2" -> "08:00" to "16:00"; "3" -> "16:00" to "00:00"; else -> "" to ""
+        }
+    }
+
+    fun horasTurnoMudadas(cod: String): Boolean {
+        versaoHorasTurnos
+        val o = try { JSONObject(prefs.getString("horasTurnos", "{}") ?: "{}") } catch (e: Exception) { return false }
+        return o.has(cod)
+    }
+
+    /** Nome que aparece no quadrado (ex.: "Manhã"); vazio = aparece o código (AT1). */
+    fun horasTurnoNome(cod: String): String {
+        versaoHorasTurnos
+        val o = try { JSONObject(prefs.getString("horasTurnos", "{}") ?: "{}") } catch (e: Exception) { return "" }
+        return o.optJSONObject(cod)?.optString("n")?.trim() ?: ""
+    }
+
+    /**
+     * Guarda o horário e o nome de um quadrado AT/PO. Tudo vazio = repõe o normal.
+     * O código (AT1, PO3…) continua a ser o que conta para os turnos; o nome é só para mostrar.
+     */
+    fun definirHorasTurno(cod: String, entrada: String, saida: String, nome: String) {
+        val o = try { JSONObject(prefs.getString("horasTurnos", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        val x = JSONObject()
+        if (entrada.isNotBlank() && saida.isNotBlank()) x.put("e", entrada).put("s", saida)
+        if (nome.isNotBlank()) x.put("n", nome.trim())
+        if (x.length() == 0) o.remove(cod) else o.put(cod, x)
+        prefs.edit().putString("horasTurnos", o.toString()).apply()
+        Codigos.carregar(getApplication())
+        versaoHorasTurnos++
+        aviso = when {
+            x.length() == 0 -> "$cod reposto."
+            nome.isNotBlank() && entrada.isBlank() -> "$cod passa a chamar-se \"${nome.trim()}\", como na escala."
+            else -> "$cod passa a ser das $entrada às $saida" + (if (nome.isNotBlank()) " (\"${nome.trim()}\")." else ".")
+        }
     }
 
     /* ---------- quadrados configuráveis no quadro da GNR (6 em branco) ---------- */

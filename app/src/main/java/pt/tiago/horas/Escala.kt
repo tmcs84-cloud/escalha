@@ -74,7 +74,7 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
 
     val valida get() = colunas.isNotEmpty()
 
-    /** Os dias da pessoa com este número (ex.: 123). Lista vazia se o número não estiver na escala. */
+    /** Os dias da pessoa com este número (ex.: 921). Lista vazia se o número não estiver na escala. */
     fun dias(numero: String, mesEscala: YearMonth): List<DiaEscala> {
         val col = colunas
         if (col.size < 2) return emptyList()
@@ -95,7 +95,7 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
     }
 
     /**
-     * Todos os militares da escala: para cada dia, (nome e número, código). Ex.: "Silva 123" → AT3.
+     * Todos os militares da escala: para cada dia, (nome e número, código). Ex.: "Santos 918" → AT3.
      * Uma linha conta como militar se tiver um número de 3 ou 4 algarismos antes da coluna do dia 1.
      */
     fun todos(mesEscala: YearMonth): Map<LocalDate, List<Pair<String, String>>> {
@@ -159,8 +159,36 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
  * horários escritos ("9/17", "13/21", "8/14") contam com essas horas;
  * DSO, DSC, DC, LF e o resto são descanso, sem horas.
  */
+/**
+ * Nomes dos quadrados AT/PO ajustados à escala: se a escala passar a escrever outro código
+ * (ex.: "PA1" em vez de "AT1"), o quadrado AT1 pode ter esse nome e a app trata "PA1" como AT1
+ * (horas, colegas do mesmo turno, alertas e previsão).
+ */
+object Codigos {
+    /** código escrito na escala (maiúsculas, sem espaços) → quadrado (AT1, PO3…) */
+    @Volatile var mapa: Map<String, String> = emptyMap()
+    /** horário mudado à mão de cada quadrado */
+    @Volatile var horas: Map<String, Pair<String, String>> = emptyMap()
+
+    fun carregar(ctx: android.content.Context) {
+        val o = try { org.json.JSONObject(ctx.getSharedPreferences("config", android.content.Context.MODE_PRIVATE)
+            .getString("horasTurnos", "{}") ?: "{}") } catch (e: Exception) { org.json.JSONObject() }
+        val m = mutableMapOf<String, String>(); val h = mutableMapOf<String, Pair<String, String>>()
+        o.keys().forEach { slot ->
+            val x = o.optJSONObject(slot) ?: return@forEach
+            x.optString("n").uppercase().replace(" ", "").takeIf { it.isNotBlank() }?.let { m[it] = slot }
+            if (x.optString("e").isNotBlank() && x.optString("s").isNotBlank()) h[slot] = x.optString("e") to x.optString("s")
+        }
+        mapa = m; horas = h
+    }
+
+    /** "PA1" → "AT1" se o quadrado AT1 se chamar PA1; senão fica igual. */
+    fun slot(cod: String): String { val c = cod.uppercase().replace(" ", ""); return mapa[c] ?: c }
+}
+
 fun horasDoCodigo(codigo: String): Pair<String, String> {
-    val c = codigo.uppercase().replace(" ", "")
+    val c = Codigos.slot(codigo)
+    Codigos.horas[c]?.let { return it }
     Regex("""(\d{1,2})(?::(\d{2}))?[/\-](\d{1,2})(?::(\d{2}))?""").find(c)?.let { m ->
         val h1 = m.groupValues[1].toInt(); val h2 = m.groupValues[3].toInt()
         if (h1 in 0..24 && h2 in 0..24) {

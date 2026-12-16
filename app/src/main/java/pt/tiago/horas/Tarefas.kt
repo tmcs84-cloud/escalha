@@ -114,7 +114,7 @@ object Tarefas {
         val feito = PendingIntent.getBroadcast(ctx, codigo(id) + 1,
             Intent(ctx, TarefaAlarmeReceiver::class.java).setAction("feito").putExtra("id", id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = NotificationCompat.Builder(ctx, Sons.canal(ctx, TipoSom.TAREFAS))
+        val b = NotificationCompat.Builder(ctx, Sons.canal(ctx, TipoSom.TAREFAS))
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Tarefa: ${t.texto.lines().first()}")
             .setContentText(t.texto)
@@ -123,8 +123,8 @@ object Tarefas {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(abrir)
             .addAction(android.R.drawable.checkbox_on_background, "Feito ✓", feito)
-            .setAutoCancel(true)
-            .build()
+        // Fica na barra e no ecrã bloqueado até carregar em "Entendi" (ou "Feito").
+        val n = Avisos.fixa(b, ctx, codigo(id)).build()
         try { NotificationManagerCompat.from(ctx).notify(codigo(id), n) } catch (_: SecurityException) {}
     }
 }

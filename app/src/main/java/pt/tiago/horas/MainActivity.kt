@@ -30,6 +30,20 @@ class MainActivity : ComponentActivity() {
             pedirAvisos.launch(Manifest.permission.POST_NOTIFICATIONS)
         Alertas.agendar(this)
         Tarefas.reagendar(this)
+        AvisoMuros.reagendar(this)
+        pedirBateria()
+    }
+
+    /** Uma vez: pede para tirar a app da poupança de bateria, para o alerta e a previsão chegarem a horas. */
+    private fun pedirBateria() {
+        val p = getSharedPreferences("config", MODE_PRIVATE)
+        if (p.getBoolean("pediuBateria", false)) return
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        p.edit().putBoolean("pediuBateria", true).apply()
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {}
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -39,6 +53,14 @@ class MainActivity : ComponentActivity() {
 
     /** Escala em PDF partilhada de outra app (ex.: WhatsApp). */
     private fun receber(i: Intent?) {
+        // Pergunta dos muros: "Sim, confirmo" guarda as horas previstas; "Alterar horas" abre o dia para corrigir.
+        i?.getStringExtra("muros")?.let { acao ->
+            val d = i.getStringExtra("dia")?.let { dataOuNull(it) } ?: return
+            vm.aPesquisar = false
+            if (acao == "sim") vm.confirmarMuros(d) else vm.alterarMuros(d)
+            i.removeExtra("muros")
+            return
+        }
         // Toque na notificação de uma tarefa: abre o separador das tarefas.
         if (i?.getBooleanExtra("abrirTarefas", false) == true) {
             vm.recarregarTarefas()

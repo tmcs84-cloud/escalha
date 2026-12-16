@@ -12,8 +12,8 @@ android {
         applicationId = "pt.tiago.horas"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     // Duas versões: a do Tiago (com os muros e a folha) e a dos colegas (só GNR e notas, tudo no telemóvel).
@@ -68,6 +68,8 @@ dependencies {
     // Para ler o texto da escala em PDF.
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Previsão do tempo: espera pela internet (Wi-Fi ou dados móveis) mesmo com a app fechada.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     // Ler o texto das fotos (faturas, recibos…) no próprio telemóvel, sem internet.
     implementation("com.google.mlkit:text-recognition:16.0.1")
 }

@@ -32,10 +32,13 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -159,7 +162,7 @@ private fun NumeroNaEscala(vm: AppViewModel, podeVoltar: Boolean, voltar: () -> 
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                "Escreve o teu número tal como aparece na escala do posto (por exemplo, 123). " +
+                "Escreve o teu número tal como aparece na escala do posto (por exemplo, 921). " +
                     "A app usa-o para encontrar a tua linha quando importares a escala em PDF.",
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -189,10 +192,24 @@ private fun PrimeiraVez(vm: AppViewModel) {
     // -1 = ainda por decidir: no Controlo de Horas espera que os dados da folha acabem de chegar
     // (numa reinstalação, o número e as folgas podem vir de lá).
     var passo by remember { mutableStateOf(-1) }
+    val ctxPv = LocalContext.current
+    val prefsPv = remember { ctxPv.getSharedPreferences("config", android.content.Context.MODE_PRIVATE) }
+    // 3.º passo: autorização do Google Calendar (para as notas), pedida logo a seguir, uma vez.
+    fun depois() = if (!Calendario.temPermissao(ctxPv) && !prefsPv.getBoolean("pediuCalendario", false)) 3 else 0
+    val pedirCal = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { vm.recarregarNotasCal() }
+    LaunchedEffect(passo) {
+        if (passo == 3) {
+            prefsPv.edit().putBoolean("pediuCalendario", true).apply()
+            passo = 0
+            pedirCal.launch(arrayOf(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR))
+        }
+    }
     LaunchedEffect(vm.configurado, vm.aCarregar) {
         if (passo == -1 && (COLEGAS || (vm.configurado && !vm.aCarregar))) {
             if (!COLEGAS) kotlinx.coroutines.delay(1500)
-            if (!vm.aCarregar) passo = when { !vm.temNumero() -> 1; !vm.temFolgas() -> 2; else -> 0 }
+            if (!vm.aCarregar) passo = when { !vm.temNumero() -> 1; !vm.temFolgas() -> 2; else -> depois() }
         }
     }
     if (passo == 1) {
@@ -202,7 +219,7 @@ private fun PrimeiraVez(vm: AppViewModel) {
             title = { Text(if (COLEGAS) "Bem-vindo à Escalha" else "Bem-vindo") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Qual é o teu número na escala do posto? (por exemplo, 123)")
+                    Text("Qual é o teu número na escala do posto? (por exemplo, 921)")
                     OutlinedTextField(num, { num = it.filter { ch -> ch.isDigit() } }, label = { Text("O teu número") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
@@ -211,7 +228,7 @@ private fun PrimeiraVez(vm: AppViewModel) {
             confirmButton = {
                 TextButton(enabled = num.isNotBlank(), onClick = {
                     vm.mudarNumeroEscala(num)
-                    passo = if (!vm.temFolgas()) 2 else 0
+                    passo = if (!vm.temFolgas()) 2 else depois()
                 }) { Text("OK") }
             }
         )
@@ -228,10 +245,10 @@ private fun PrimeiraVez(vm: AppViewModel) {
             confirmButton = {
                 TextButton(enabled = st.selectedDateMillis != null, onClick = {
                     st.selectedDateMillis?.let { vm.mudarFolgas(deMillis(it)) }
-                    passo = 0
+                    passo = depois()
                 }) { Text("OK") }
             },
-            dismissButton = { TextButton(onClick = { passo = 0 }) { Text("Saltar") } }
+            dismissButton = { TextButton(onClick = { passo = depois() }) { Text("Saltar") } }
         ) {
             Column {
                 Text(
@@ -360,6 +377,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                     }
                     IconButton(onClick = { vm.aPesquisar = true }) { Icon(Icons.Filled.Search, "Pesquisar nas notas") }
                     if (!COLEGAS) IconButton(onClick = { vm.carregar() }) { Icon(Icons.Filled.Refresh, "Atualizar") }
+                    var recuperar by remember { mutableStateOf(false) }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Mais") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         vm.escalaDesfazivel?.let { mesD ->
@@ -398,7 +416,19 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                         if (!COLEGAS) DropdownMenuItem(text = { Text("Ligação à folha") },
                             leadingIcon = { Icon(Icons.Filled.Settings, null) },
                             onClick = { menu = false; abrirConfig() })
+                        if (!COLEGAS) DropdownMenuItem(text = { Text("Recuperar do Google Drive") },
+                            leadingIcon = { Icon(Icons.Filled.CloudDownload, null) },
+                            onClick = { menu = false; recuperar = true })
                     }
+                    if (recuperar) AlertDialog(
+                        onDismissRequest = { recuperar = false },
+                        title = { Text("Recuperar do Google Drive?") },
+                        text = { Text("A app vai buscar a cópia guardada na folha do Google Drive: escalas, colegas, trocas, " +
+                                "gratificados, tarefas, horários dos quadrados, horas dos muros, pagamentos e notas. " +
+                                "O que está agora no telemóvel é substituído por essa cópia.") },
+                        confirmButton = { TextButton(onClick = { recuperar = false; vm.recuperarTudo() }) { Text("Recuperar") } },
+                        dismissButton = { TextButton(onClick = { recuperar = false }) { Text("Cancelar") } }
+                    )
                 },
                 colors = barra()
             )
@@ -493,11 +523,6 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                         colors = ButtonDefaults.buttonColors(containerColor = CorPago)) {
                         Icon(Icons.Filled.Payments, null); Spacer(Modifier.width(6.dp))
                         Text("Recebi um pagamento", textAlign = TextAlign.Center, lineHeight = 16.sp)
-                    }
-                    OutlinedButton(onClick = { vista = 2 }, modifier = Modifier.weight(1f).height(52.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        Icon(Icons.Filled.Euro, null); Spacer(Modifier.width(6.dp))
-                        Text("Contas do mês", textAlign = TextAlign.Center, lineHeight = 16.sp)
                     }
                 }
                 } else {
@@ -648,7 +673,8 @@ private fun Calendario(vm: AppViewModel, mes: YearMonth) {
                             val d = mes.atDay(n)
                             CelulaDia(d, vm.dia(d), vm.previsto(d) != null, d == hoje, Modifier.weight(1f), vm.eFolga(d), vm.turno(d), vm.previsto(d)?.notas?.isNotBlank() == true || vm.notaSolta(d).isNotBlank() || vm.notasCalDia(d).isNotEmpty(),
                                 vm.extras(d).joinToString("") { "+" + it.first.take(1) },
-                                vm.horasPrevisto(d)?.let { (e, s) -> "${horaCurta(e)}-${horaCurta(s)}" } ?: "") { vm.abrir(d) }
+                                vm.horasPrevisto(d)?.let { (e, s) -> "${horaCurta(e)}-${horaCurta(s)}" } ?: "",
+                                troca = vm.trocaDoDia(d) != null) { vm.abrir(d) }
                         }
                     }
                 }
@@ -657,11 +683,14 @@ private fun Calendario(vm: AppViewModel, mes: YearMonth) {
     }
 }
 
+/** Segunda cor dos dias com troca de serviço. */
+private val CorTroca = Color(0xFFEF6C00)
+
 /** Cor que destaca o dia de hoje no calendário. */
 private val CorHoje = Color(0xFF6A1B9A)
 
 @Composable
-private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean, modifier: Modifier, folga: Boolean, turno: DiaEscala?, notaPrevista: Boolean = false, extras: String = "", prevHoras: String = "", abrir: () -> Unit) {
+private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean, modifier: Modifier, folga: Boolean, turno: DiaEscala?, notaPrevista: Boolean = false, extras: String = "", prevHoras: String = "", troca: Boolean = false, abrir: () -> Unit) {
     // Hoje: redondo (círculo), com as mesmas cores do serviço; os outros dias em retângulo.
     val forma = if (hoje) RoundedCornerShape(percent = 50) else RoundedCornerShape(8.dp)
     val g0 = gnrDoDia(folga, turno)
@@ -670,7 +699,10 @@ private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean,
         rotulo = (g0.rotulo ?: "") + (if (g0.rotulo == null) extras.removePrefix("+") else extras),
         fundo = if (g0.fundo == Color.Transparent) CorServico else g0.fundo,
         texto = if (g0.fundo == Color.Transparent) Color.White else g0.texto)
-    var m = modifier.height(62.dp).clip(forma)
+    val temNota = (dia?.notas ?: "").isNotBlank() || notaPrevista
+    // O lápis da nota fica fora do recorte do dia, desenhado por cima da linha (também na oval de hoje).
+    Box(modifier.height(62.dp)) {
+    val m = Modifier.matchParentSize().clip(forma)
         .border(if (hoje) 3.5.dp else 1.5.dp, if (hoje) CorHoje else Color(0xFF6B6B6B), forma)
     Column(m.clickable(onClick = abrir)) {
         // 1.ª faixa: o dia do mês (fins de semana com fundo avermelhado).
@@ -685,17 +717,18 @@ private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean,
             } else Text("${d.dayOfMonth}", fontSize = 13.sp, lineHeight = 14.sp,
                 color = if (fds) CorFimSemana else Color.Unspecified,
                 fontWeight = if (fds) FontWeight.Bold else FontWeight.Normal)
-            if ((dia?.notas ?: "").isNotBlank() || notaPrevista) Box(
-                Modifier.align(Alignment.TopEnd).padding(1.dp).size(15.dp).clip(CircleShape).background(CorNota),
-                contentAlignment = Alignment.Center
-            ) { Icon(Icons.Filled.Edit, "Tem nota", tint = Color.White, modifier = Modifier.size(10.dp)) }
         }
         // 2.ª faixa: a GNR (serviço, folga ou férias), com a sua cor.
         // Só aparece se houver alguma coisa da GNR nesse dia.
         g.rotulo?.let {
             LinhaSeparadora()
             Box(Modifier.fillMaxWidth().weight(1f).background(g.fundo), contentAlignment = Alignment.Center) {
-                Text(it, color = g.texto, fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                // Dia com troca: a faixa da GNR fica dividida ao meio (na vertical) em duas cores.
+                if (troca) Row(Modifier.matchParentSize()) {
+                    Box(Modifier.weight(1f).fillMaxHeight().background(g.fundo))
+                    Box(Modifier.weight(1f).fillMaxHeight().background(CorTroca))
+                }
+                Text(if (troca) "⇄$it" else it, color = g.texto, fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
         // 3.ª faixa: os muros (horas com a cor do pagamento, ou previsto).
@@ -711,6 +744,13 @@ private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean,
                 Text(it, color = tm, fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
+    }
+    // Lápis da nota: por cima de tudo, com um contorno branco para se ver bem sobre a linha.
+    if (temNota) Box(
+        Modifier.align(Alignment.TopEnd).padding(1.dp).size(16.dp).clip(CircleShape).background(Color.White)
+            .padding(1.dp).clip(CircleShape).background(CorNota).clickable(onClick = abrir),
+        contentAlignment = Alignment.Center
+    ) { Icon(Icons.Filled.Edit, "Tem nota", tint = Color.White, modifier = Modifier.size(10.dp)) }
     }
 }
 
@@ -1129,7 +1169,19 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
                     .background(CorFimSemana.copy(alpha = 0.14f)).padding(horizontal = 12.dp, vertical = 8.dp),
                     color = CorFimSemana, fontWeight = FontWeight.Bold)
             }
+            vm.trocaDoDia(d)?.let { com ->
+                val t = vm.turno(d)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CorTroca.copy(alpha = 0.15f))
+                    .border(1.5.dp, CorTroca, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("⇄", color = CorTroca, fontWeight = FontWeight.Bold, fontSize = 22.sp); Spacer(Modifier.width(10.dp))
+                    Text("Dia com troca de serviço: trocaste com $com. No PDF estavas ${vm.meuCodigoPdf(d) ?: "?"}" +
+                            (t?.let { ", ficaste com ${it.codigo}" } ?: "") + ".",
+                        color = Color(0xFF5D2A00), fontWeight = FontWeight.SemiBold)
+                }
+            }
             CartaoGnr(vm, d)
+            PrevisaoDoDia(d)
 
             if (!COLEGAS) Quadro("Muros", "horas pagas", Icons.Filled.Construction, Petroleo, apagar = {
                 if (inicial.row > 0) vm.apagarHoras(inicial.data, notas.trim())
@@ -1743,8 +1795,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
                                 .then(if (escolhivel) Modifier.background(Color(0xFFFFE082)).clickable {
-                                    val n = Regex("""([123])""").find(cod)?.value
-                                    val (e, sa) = when (n) { "1" -> "00:00" to "08:00"; "2" -> "08:00" to "16:00"; "3" -> "16:00" to "00:00"; else -> (t?.entrada ?: "") to (t?.saida ?: "") }
+                                    val (e, sa) = vm.horasTurno(cod).takeIf { it.first.isNotBlank() } ?: ((t?.entrada ?: "") to (t?.saida ?: ""))
                                     confirmarTroca = Triple(DiaEscala(d, cod, e, sa), nome, doPdf ?: "")
                                 } else Modifier)
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -1769,32 +1820,13 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
             if (vm.escalaDoDia(d).isNotEmpty()) TextButton(onClick = { verEscala = true }) {
                 Icon(Icons.Filled.Groups, null); Spacer(Modifier.width(6.dp)); Text("Ver a escala de todos neste dia")
             }
-            if (verEscala) AlertDialog(
-                onDismissRequest = { verEscala = false },
-                title = { Text("Escala de ${dataCurta(d)}") },
-                text = {
-                    Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        vm.escalaDoDia(d).forEach { (cod, nome) ->
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
-                                .background(if (nome == "eu") Color(0xFFFFF59D) else Color.Transparent).padding(horizontal = 6.dp, vertical = 3.dp)) {
-                                Text(cod, Modifier.width(120.dp), fontWeight = FontWeight.Bold, color = CorServico)
-                                Text(nome, fontWeight = if (nome == "eu") FontWeight.Bold else FontWeight.Normal)
-                            }
-                        }
-                        vm.gratificadosDoDia(d).forEach { (onde, ms) ->
-                            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                            Text("Gratificado $onde", fontWeight = FontWeight.Bold, color = CorServico)
-                            Text(ms.joinToString(", "))
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { verEscala = false }) { Text("Fechar") } }
-            )
+            if (verEscala) DialogoEscalaTodos(vm, d) { verEscala = false }
             // 16 quadradinhos, 4 por linha: AT1 AT2 AT3 Folga / PO1 PO2 PO3 Férias /
             // Gratificado Tribunal + 6 à medida (em branco até os configurares).
             // Carregar marca; voltar a carregar desmarca. Os à medida: carregar e manter para configurar.
-            val horas = mapOf("1" to ("00:00" to "08:00"), "2" to ("08:00" to "16:00"), "3" to ("16:00" to "00:00"))
             var configurar by remember { mutableStateOf<Int?>(null) }
+            // Quadrado AT/PO a que se está a mudar o horário (carregar e manter).
+            var horarioDe by remember { mutableStateOf<String?>(null) }
             @OptIn(ExperimentalFoundationApi::class)
             @Composable
             fun Quadrado(rotulo: String, sel: Boolean, mod: Modifier, vazio: Boolean = false, manter: (() -> Unit)? = null, onClick: () -> Unit) {
@@ -1820,12 +1852,13 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("1", "2", "3").forEach { n ->
                         val c = tipo + n
-                        val (e, sa) = horas.getValue(n)
-                        val sel = t?.codigo == c
-                        Quadrado(c, sel, Modifier.weight(1f)) {
+                        val (e, sa) = vm.horasTurno(c)
+                        val codEscala = vm.horasTurnoNome(c).ifBlank { c }
+                        val sel = t?.let { Codigos.slot(it.codigo) } == c
+                        Quadrado(codEscala, sel, Modifier.weight(1f), manter = { horarioDe = c }) {
                             // Só mostra quem está nesse turno; a troca faz-se carregando no nome do colega.
                             if (sel) { tRasc = null; trocaCom = null }
-                            else { tRasc = DiaEscala(d, c, e, sa); trocaCom = null }
+                            else { tRasc = DiaEscala(d, codEscala, e, sa); trocaCom = null }
                         }
                     }
                     if (tipo == "AT") {
@@ -1857,9 +1890,20 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
             celulas.chunked(4).forEach { linha ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { linha.forEach { it() } }
             }
-            Text("Os quadrados com + são para configurares: carrega neles. Para mudar um já configurado, carrega e mantém.",
+            Text("Os quadrados com + são para configurares: carrega neles. Para mudar o horário de um AT ou PO, " +
+                    "ou um quadrado já configurado, carrega e mantém.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             configurar?.let { i -> DialogoQuadrado(vm, i) { configurar = null } }
+            horarioDe?.let { cod ->
+                DialogoHorarioTurno(vm, cod, fechar = { horarioDe = null }) { e, sa ->
+                    // Se este dia tem esse turno, passa logo a ter o horário novo.
+                    t?.let { tt ->
+                        if (Codigos.slot(tt.codigo) == cod) tRasc = tt.copy(
+                            codigo = vm.horasTurnoNome(cod).ifBlank { cod },
+                            entrada = e.ifBlank { tt.entrada }, saida = sa.ifBlank { tt.saida })
+                    }
+                }
+            }
             fun mudarEx(tipo: String, e: String, s: String) { exRasc = exRasc.map { if (it.first == tipo) Triple(tipo, e, s) else it } }
             ex.forEach { (tipo, e0, s0) ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1892,7 +1936,7 @@ private fun NavegarDias(vm: AppViewModel, d: LocalDate) {
         FilledTonalButton(onClick = { vm.abrir(d.minusDays(1)) }) {
             Icon(Icons.Filled.ChevronLeft, null); Text("Dia ${d.minusDays(1).dayOfMonth}")
         }
-        Text(dataCurta(d), Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        Text("${dataCurta(d)} ${d.year}", Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
         FilledTonalButton(onClick = { vm.abrir(d.plusDays(1)) }) {
             Text("Dia ${d.plusDays(1).dayOfMonth}"); Icon(Icons.Filled.ChevronRight, null)
         }
@@ -1980,13 +2024,21 @@ private fun CaixaNota(vm: AppViewModel, n: NotaCal, fechar: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(CorNota).padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.EditNote, null, tint = Color.White, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-        Text(if (n.id > 0) "Nota no calendário" else "Nota nova", color = Color.White,
+        Text(when { n.id == 0L -> "Nota nova"; !n.daApp -> "Do Google Calendar"; else -> "Nota no calendário" }, color = Color.White,
             fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        IconButton(onClick = { if (n.id > 0) confirmar = true else fechar() }, modifier = Modifier.size(36.dp)) {
+        if (!n.repete) IconButton(onClick = { if (n.id > 0) confirmar = true else fechar() }, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Filled.Delete, "Apagar nota", tint = Color.White)
         }
     }
     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (n.repete) {
+            // Eventos que se repetem: mostram-se, mas mudam-se no Google Calendar (para não estragar a série).
+            Text(n.texto, style = MaterialTheme.typography.bodyLarge)
+            n.hora?.let { Text("Às %02d:%02d".format(it.hour, it.minute), style = MaterialTheme.typography.bodyMedium) }
+            Text("Evento que se repete: muda-o no Google Calendar.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return@Column
+        }
         OutlinedTextField(
             texto, { texto = it }, placeholder = { Text("Escreve a nota…") },
             modifier = Modifier.fillMaxWidth(), minLines = 2,
@@ -2015,7 +2067,7 @@ private fun CaixaNota(vm: AppViewModel, n: NotaCal, fechar: () -> Unit) {
                 enabled = texto.isNotBlank() && (mudou || n.id == 0L),
                 onClick = {
                     val nova = NotaCal(n.id, n.data, texto.trim(), horaLida,
-                        if (horaLida != null) avisos.sorted() else emptyList(), n.chave)
+                        if (horaLida != null) avisos.sorted() else emptyList(), n.chave, n.daApp)
                     if (n.id == 0L && porAnexar.isNotEmpty()) vm.guardarNotaComAnexos(nova, porAnexar)
                     else vm.guardarNotaCal(nova)
                     fechar()
@@ -2496,6 +2548,149 @@ private fun DialogoQuadrado(vm: AppViewModel, i: Int, fechar: () -> Unit) {
                 if (q.nome.isNotBlank()) TextButton(onClick = { vm.configurarQuadrado(i, AppViewModel.QuadradoCfg()); fechar() }) {
                     Text("Limpar", color = CorPorPagar)
                 }
+                TextButton(onClick = fechar) { Text("Cancelar") }
+            }
+        }
+    )
+}
+
+/** Imagem da previsão do tempo desse dia (guardada quando chegou o alerta). Toca para ver maior. */
+@Composable
+private fun PrevisaoDoDia(d: LocalDate) {
+    val ctx = LocalContext.current
+    // Só aparece até ao fim do serviço desse dia; depois desaparece.
+    val fim = remember(d) { pt.tiago.horas.Previsao.fimDoDia(ctx, d) }
+    if (fim == null || !fim.isAfter(java.time.LocalDateTime.now())) return
+    // Sem previsão (ou já com mais de 3 horas): pede uma nova, só para ver aqui (sem notificação).
+    LaunchedEffect(d) {
+        val f = pt.tiago.horas.Previsao.ficheiro(ctx, d)
+        if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3 * 3600 * 1000L)
+            pt.tiago.horas.Previsao.pedir(ctx, d, notificar = false)
+    }
+    // Vai vendo se a previsão chegou (ex.: depois de carregar em "Ver o alerta deste dia").
+    val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, d) {
+        repeat(80) {
+            val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { pt.tiago.horas.Previsao.lerImagem(ctx, d)?.asImageBitmap() }
+            if (b != null && value == null) value = b
+            delay(3000)
+            if (value != null) {
+                // Atualiza se chegar uma previsão mais recente.
+                val f = pt.tiago.horas.Previsao.ficheiro(ctx, d)
+                val antes = f.lastModified()
+                delay(3000)
+                if (f.lastModified() != antes) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { pt.tiago.horas.Previsao.lerImagem(ctx, d)?.asImageBitmap() }
+            }
+        }
+    }
+    val imagem = img ?: return
+    var grande by remember(d) { mutableStateOf(false) }
+    Text("Previsão do tempo", fontWeight = FontWeight.Bold)
+    androidx.compose.foundation.Image(imagem, "Previsão do tempo",
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { grande = true },
+        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+    if (grande) androidx.compose.ui.window.Dialog(onDismissRequest = { grande = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clickable { grande = false }, contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Image(imagem, "Previsão do tempo",
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+        }
+    }
+}
+
+/** Escala de toda a gente num dia: setas ou deslizar o dedo para passar ao dia anterior/seguinte. */
+@Composable
+private fun DialogoEscalaTodos(vm: AppViewModel, inicio: LocalDate, fechar: () -> Unit) {
+    var dv by remember(inicio) { mutableStateOf(inicio) }
+    var arrasto by remember { mutableStateOf(0f) }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { dv = dv.minusDays(1) }) { Icon(Icons.Filled.ChevronLeft, "Dia anterior") }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Escala", style = MaterialTheme.typography.labelLarge)
+                    Text("${dataCurta(dv)} ${dv.year}", textAlign = TextAlign.Center)
+                }
+                IconButton(onClick = { dv = dv.plusDays(1) }) { Icon(Icons.Filled.ChevronRight, "Dia seguinte") }
+            }
+        },
+        text = {
+            Column(
+                Modifier.heightIn(max = 460.dp)
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { arrasto = 0f },
+                            onDragEnd = {
+                                // Deslizar para a esquerda: dia seguinte; para a direita: dia anterior.
+                                if (arrasto < -80f) dv = dv.plusDays(1) else if (arrasto > 80f) dv = dv.minusDays(1)
+                                arrasto = 0f
+                            }
+                        ) { _: androidx.compose.ui.input.pointer.PointerInputChange, dx: Float -> arrasto += dx }
+                    }
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val lista = vm.escalaDoDia(dv)
+                if (lista.isEmpty()) Text("Não há escala importada para este dia.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), textAlign = TextAlign.Center)
+                lista.forEach { (cod, nome) ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                        .background(if (nome == "eu") Color(0xFFFFF59D) else Color.Transparent).padding(horizontal = 6.dp, vertical = 3.dp)) {
+                        Text(cod, Modifier.width(120.dp), fontWeight = FontWeight.Bold, color = CorServico)
+                        Text(nome, fontWeight = if (nome == "eu") FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
+                vm.gratificadosDoDia(dv).forEach { (onde, ms) ->
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    Text("Gratificado $onde", fontWeight = FontWeight.Bold, color = CorServico)
+                    Text(ms.joinToString(", "))
+                }
+                Text("Desliza para o lado para mudar de dia.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = fechar) { Text("Fechar") } }
+    )
+}
+
+/** Mudar o horário de um quadrado AT/PO (ex.: AT1 das 01:00 às 09:00). Fica para os próximos dias em que o escolheres. */
+@Composable
+private fun DialogoHorarioTurno(vm: AppViewModel, cod: String, fechar: () -> Unit, mudou: (String, String) -> Unit) {
+    val (e0, s0) = vm.horasTurno(cod)
+    var e by remember { mutableStateOf(e0) }
+    var s by remember { mutableStateOf(s0) }
+    var nome by remember { mutableStateOf(vm.horasTurnoNome(cod)) }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = { Text("Quadrado $cod") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(value = nome, onValueChange = { nome = it.take(12) }, singleLine = true,
+                    label = { Text("Nome como aparece na escala") }, placeholder = { Text(cod) },
+                    modifier = Modifier.fillMaxWidth())
+                Text("Se a escala passar a escrever outro código para este turno (ex.: \"PA1\" em vez de \"$cod\"), " +
+                        "escreve-o aqui. A app passa a ler esse código da escala como $cod: mesmas horas, colegas do mesmo turno, " +
+                        "alertas e previsão. Vazio = $cod.",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BotaoHora("Entrada", e, Modifier.weight(1f)) { e = it }
+                    BotaoHora("Saída", s, Modifier.weight(1f)) { s = it }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = (e.isNotBlank() && s.isNotBlank()) || nome.isNotBlank(), onClick = {
+                vm.definirHorasTurno(cod, e, s, nome)
+                val (pe, ps) = vm.horasTurno(cod); mudou(pe, ps); fechar()
+            }) { Text("Guardar") }
+        },
+        dismissButton = {
+            Row {
+                if (vm.horasTurnoMudadas(cod)) TextButton(onClick = {
+                    vm.definirHorasTurno(cod, "", "", "")
+                    val (pe, ps) = vm.horasTurno(cod); mudou(pe, ps); fechar()
+                }) { Text("Repor", color = CorPorPagar) }
                 TextButton(onClick = fechar) { Text("Cancelar") }
             }
         }

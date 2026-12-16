@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
+import android.provider.CalendarContract.Instances
 import android.provider.CalendarContract.Reminders
 import androidx.core.content.ContextCompat
 import java.time.Instant
@@ -27,15 +28,20 @@ data class NotaCal(
     val hora: LocalTime? = null,
     val avisos: List<Int> = emptyList(),
     /** Chave fixa da nota (guardada na descrição do evento): liga a nota aos anexos no Drive. */
-    val chave: String = ""
+    val chave: String = "",
+    /** false = evento criado diretamente no Google Calendar (não pela app). */
+    val daApp: Boolean = true,
+    /** Evento que se repete (aniversários, etc.): só se muda no Google Calendar. */
+    val repete: Boolean = false
 )
 
 /**
  * As notas da app vivem no Google Calendar (através do calendário do telemóvel, que sincroniza com o Google).
- * Só se mostram os eventos criados pela app: levam a marca na descrição.
+ * Mostram-se as notas criadas pela app (levam a marca na descrição) e também os eventos
+ * criados diretamente no Google Calendar, no mesmo calendário: passam nos dois sentidos.
  */
 object Calendario {
-    const val CONTA = ""
+    const val CONTA = "tmcs84@gmail.com"
     const val MARCA = "[Controlo de Horas]"
 
     fun temPermissao(ctx: Context) =
@@ -80,30 +86,40 @@ object Calendario {
 
     private fun msDia(d: LocalDate) = d.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
 
-    /** Notas da app entre duas datas (inclusive). */
+    /** Notas entre duas datas (inclusive): as da app e os eventos postos à mão no Google Calendar. */
     fun ler(ctx: Context, de: LocalDate, ate: LocalDate): List<NotaCal> {
         if (!temPermissao(ctx)) return emptyList()
         val cal = calendarioId(ctx) ?: return emptyList()
         val ini = msDia(de.minusDays(1))
         val fim = msDia(ate.plusDays(2))
-        val proj = arrayOf(Events._ID, Events.TITLE, Events.DESCRIPTION, Events.DTSTART, Events.ALL_DAY)
-        val sel = "${Events.CALENDAR_ID} = ? AND ${Events.DELETED} = 0 AND ${Events.DTSTART} >= ? AND ${Events.DTSTART} < ? AND ${Events.DESCRIPTION} LIKE ?"
-        val args = arrayOf(cal.toString(), ini.toString(), fim.toString(), "%$MARCA%")
+        val uri = Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, ini); ContentUris.appendId(it, fim)
+        }.build()
+        val proj = arrayOf(Instances.EVENT_ID, Instances.TITLE, Instances.DESCRIPTION, Instances.BEGIN,
+            Instances.ALL_DAY, Instances.RRULE, Instances.RDATE, Instances.ORIGINAL_ID)
+        val base = "${Instances.CALENDAR_ID} = ?"
+        val cursor = try {
+            ctx.contentResolver.query(uri, proj, "$base AND ${Events.DELETED} = 0", arrayOf(cal.toString()), "${Instances.BEGIN} ASC")
+        } catch (_: Exception) {
+            ctx.contentResolver.query(uri, proj, base, arrayOf(cal.toString()), "${Instances.BEGIN} ASC")
+        }
         val out = mutableListOf<NotaCal>()
-        ctx.contentResolver.query(Events.CONTENT_URI, proj, sel, args, "${Events.DTSTART} ASC")?.use { c ->
+        cursor?.use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 val titulo = c.getString(1) ?: ""
                 val desc = c.getString(2) ?: ""
+                val daApp = desc.contains(MARCA)
                 val chave = Regex("""\[nota:([a-z0-9]+)]""").find(desc)?.groupValues?.get(1) ?: ""
                 val resto = desc.replace(MARCA, "").replace(Regex("""\[nota:[a-z0-9]+]"""), "").trim()
                 val inicio = Instant.ofEpochMilli(c.getLong(3))
                 val diaInteiro = c.getInt(4) == 1
+                val repete = !c.getString(5).isNullOrBlank() || !c.getString(6).isNullOrBlank() || !c.isNull(7)
                 val (data, hora) = if (diaInteiro) inicio.atZone(ZoneOffset.UTC).toLocalDate() to null
                 else inicio.atZone(ZoneId.systemDefault()).let { it.toLocalDate() to it.toLocalTime().withSecond(0).withNano(0) }
                 if (data.isBefore(de) || data.isAfter(ate)) continue
-                val texto = if (resto.isBlank()) titulo else "$titulo\n$resto"
-                out.add(NotaCal(id, data, texto, hora, avisos(ctx, id), chave))
+                val texto = (if (resto.isBlank()) titulo else "$titulo\n$resto").ifBlank { "(sem título)" }
+                out.add(NotaCal(id, data, texto, hora, avisos(ctx, id), chave, daApp, repete))
             }
         }
         return out
@@ -121,6 +137,15 @@ object Calendario {
     /** Cria ou altera a nota no calendário. Devolve o id do evento. */
     fun guardar(ctx: Context, n: NotaCal): Long {
         val cal = calendarioId(ctx) ?: throw Exception(if (COLEGAS) "Não encontrei nenhuma conta Google com calendário neste telemóvel." else "Não encontrei o calendário $CONTA neste telemóvel.")
+        // Eventos já existentes (ex.: criados no Google Calendar) mantêm a duração que tinham.
+        var duracao = 30 * 60_000L
+        if (n.id > 0) ctx.contentResolver.query(ContentUris.withAppendedId(Events.CONTENT_URI, n.id),
+            arrayOf(Events.DTSTART, Events.DTEND, Events.ALL_DAY), null, null, null)?.use { c ->
+            if (c.moveToFirst() && c.getInt(2) == 0 && !c.isNull(1)) {
+                val d = c.getLong(1) - c.getLong(0)
+                if (d > 0) duracao = d
+            }
+        }
         val linhas = n.texto.trim().lines()
         val titulo = linhas.first().ifBlank { "Nota" }
         val resto = linhas.drop(1).joinToString("\n").trim()
@@ -132,7 +157,7 @@ object Calendario {
             if (n.hora != null) {
                 val ms = n.data.atTime(n.hora).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 put(Events.DTSTART, ms)
-                put(Events.DTEND, ms + 30 * 60_000L)
+                put(Events.DTEND, ms + duracao)
                 put(Events.EVENT_TIMEZONE, ZoneId.systemDefault().id)
                 put(Events.ALL_DAY, 0)
             } else {
