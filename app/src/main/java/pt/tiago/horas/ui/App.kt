@@ -2637,15 +2637,57 @@ private fun PrevisaoDoDia(d: LocalDate) {
 private fun DialogoEscalaTodos(vm: AppViewModel, inicio: LocalDate, fechar: () -> Unit) {
     var dv by remember(inicio) { mutableStateOf(inicio) }
     var arrasto by remember { mutableStateOf(0f) }
+    // Militar tocado num gratificado (gratificado, número dele) e escolha de quem fica no lugar dele.
     var trocarGrat by remember { mutableStateOf<Pair<Gratificado, String>?>(null) }
+    var escolherOutro by remember { mutableStateOf<Pair<Gratificado, String>?>(null) }
+    val meuN = vm.numeroEscala.trim()
     trocarGrat?.let { (g, n) ->
+        val souEu = n == meuN
         AlertDialog(
             onDismissRequest = { trocarGrat = null },
-            title = { Text("Fazer tu este gratificado?") },
+            title = { Text(if (souEu) "O teu gratificado" else vm.nomeDoNumero(n)) },
             text = { Text("${dataCurta(g.data)} ${g.data.year} · ${g.entrada}–${g.saida}" + (if (g.local.isNotBlank()) " · ${g.local}" else "") +
-                    "\n\nFicas tu no lugar de ${vm.nomeDoNumero(n)}. O gratificado passa para o teu dia, marcado como troca.") },
-            confirmButton = { TextButton(onClick = { vm.trocarGratificado(g, n); trocarGrat = null }) { Text("Faço eu") } },
-            dismissButton = { TextButton(onClick = { trocarGrat = null }) { Text("Cancelar") } }
+                    "\n\n" + (if (souEu) "Podes passá-lo a outro militar (da escala ou não). Sai do teu dia."
+                    else "Podes fazê-lo tu (troca) ou pôr outro militar no lugar de ${vm.nomeDoNumero(n)}.")) },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    if (!souEu && meuN !in g.militares) TextButton(onClick = { vm.trocarGratificado(g, n); trocarGrat = null }) { Text("Faço eu (troca)") }
+                    TextButton(onClick = { escolherOutro = g to n; trocarGrat = null }) {
+                        Text(if (souEu) "Passar a outro militar…" else "Pôr outro militar…")
+                    }
+                    TextButton(onClick = { trocarGrat = null }) { Text("Cancelar") }
+                }
+            }
+        )
+    }
+    escolherOutro?.let { (g, n) ->
+        var escrito by remember(g, n) { mutableStateOf("") }
+        val ja = g.militares.toSet()
+        val opcoes = vm.militaresDoMes(g.data).filter { vm.numeroDe(it) !in ja && vm.numeroDe(it) != n }
+        AlertDialog(
+            onDismissRequest = { escolherOutro = null },
+            title = { Text("Quem fica no lugar de ${if (n == meuN) "ti" else vm.nomeDoNumero(n)}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(escrito, { escrito = it.take(30) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Outro militar (nome e número)") }, placeholder = { Text("ex.: Silva 455") })
+                    if (escrito.isNotBlank()) TextButton(onClick = { vm.substituirNoGratificado(g, n, escrito); escolherOutro = null }) {
+                        Text("Pôr \"${escrito.trim()}\"")
+                    }
+                    Text("Ou escolhe da escala:", style = MaterialTheme.typography.labelLarge)
+                    Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                        opcoes.forEach { m ->
+                            val eu = vm.numeroDe(m) == meuN
+                            Text(if (eu) "eu ($m)" else m, Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                                .clickable { vm.substituirNoGratificado(g, n, m); escolherOutro = null }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                fontWeight = if (eu) FontWeight.Bold else FontWeight.Normal)
+                        }
+                        if (opcoes.isEmpty()) Text("Não há escala importada deste mês.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { escolherOutro = null }) { Text("Cancelar") } }
         )
     }
     AlertDialog(
@@ -2691,21 +2733,20 @@ private fun DialogoEscalaTodos(vm: AppViewModel, inicio: LocalDate, fechar: () -
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     Text("Gratificado ${g.entrada}–${g.saida}" + (if (g.local.isNotBlank()) " · ${g.local}" else ""),
                         fontWeight = FontWeight.Bold, color = CorServico)
-                    if (meu in g.militares) {
-                        Text(g.militares.joinToString(", ") { if (it == meu) "eu" else vm.nomeDoNumero(it) })
-                        if (vm.trocaGratificado(dv) != null) Text("⇄ por troca com ${vm.nomeDoNumero(vm.trocaGratificado(dv)!!)}",
-                            color = CorTroca, style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            g.militares.forEach { n ->
-                                Text(vm.nomeDoNumero(n), Modifier.clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
-                                    .clickable { trocarGrat = g to n }.padding(horizontal = 8.dp, vertical = 4.dp))
-                            }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        g.militares.forEach { n ->
+                            val eu = n == meu
+                            Text(if (eu) "eu" else vm.nomeDoNumero(n), Modifier.clip(RoundedCornerShape(8.dp))
+                                .background(if (eu) Color(0xFFFFF59D) else Color.Transparent)
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                                .clickable { trocarGrat = g to n }.padding(horizontal = 8.dp, vertical = 4.dp),
+                                fontWeight = if (eu) FontWeight.Bold else FontWeight.Normal)
                         }
-                        Text("Toca no colega para fazeres tu o gratificado dele (troca).",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (meu in g.militares && vm.trocaGratificado(dv) != null) Text("⇄ por troca com ${vm.nomeDoNumero(vm.trocaGratificado(dv)!!)}",
+                        color = CorTroca, style = MaterialTheme.typography.bodySmall)
+                    Text("Toca num militar para fazeres tu o gratificado dele ou pores outro no lugar.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text("Desliza para o lado para mudar de dia.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))

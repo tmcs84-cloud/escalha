@@ -668,6 +668,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         aviso = "Troca desfeita: o gratificado de ${dataCurta(d)} volta a ser de ${nomeDoNumero(com)}."
     }
 
+    /** Todos os militares que aparecem na escala do mês desse dia ("Santos 918", …). */
+    fun militaresDoMes(d: LocalDate): List<String> {
+        val o = try { JSONObject(prefs.getString("colegas", "{}") ?: "{}") } catch (e: Exception) { return emptyList() }
+        val m = YearMonth.from(d)
+        val todos = linkedSetOf<String>()
+        o.keys().forEach { k ->
+            val dk = dataOuNull(k) ?: return@forEach
+            if (YearMonth.from(dk) != m) return@forEach
+            val a = o.optJSONArray(k) ?: return@forEach
+            for (i in 0 until a.length()) a.optJSONArray(i)?.optString(0)?.takeIf { it.isNotBlank() }?.let { todos += it }
+        }
+        return todos.toList()
+    }
+
+    /** "Santos 918" → "918"; um nome sem número fica como está. */
+    fun numeroDe(militar: String): String {
+        val t = militar.trim()
+        return Regex("""(\d{3,4})\s*$""").find(t)?.groupValues?.get(1)
+            ?: Regex("""^(\d{3,4})\b""").find(t)?.groupValues?.get(1) ?: t
+    }
+
+    /**
+     * Num gratificado, põe outro militar no lugar de um (de: número de quem sai; para: quem entra,
+     * da escala ou escrito à mão, ex.: "Silva 455" ou só um nome).
+     * Se entro eu, o gratificado passa para o meu dia (troca); se saio eu, sai do meu dia.
+     */
+    fun substituirNoGratificado(g: Gratificado, de: String, para: String) {
+        val ctx = getApplication<Application>()
+        val meu = numeroEscala.trim()
+        val novo = numeroDe(para)
+        // Guarda o nome de quem foi escrito à mão (ex.: "Silva 455"), para aparecer com nome.
+        Regex("""^(.*\S)\s+(\d{3,4})$""").find(para.trim())?.let { Alertas.guardarNomes(ctx, mapOf(it.groupValues[2] to it.groupValues[1])) }
+        if (novo == de) return
+        when {
+            novo == meu -> { trocarGratificado(g, de); return }
+            de == meu -> {
+                trocarNaLista(g.data, g.entrada, g.saida, de, novo)
+                Alertas.mudarExtra(ctx, g.data, "Gratificado", false, "", "")
+                aviso = "Gratificado de ${dataCurta(g.data)} passou para ${nomeDoNumero(novo)}."
+            }
+            else -> {
+                trocarNaLista(g.data, g.entrada, g.saida, de, novo)
+                // Se eu também estou nesse gratificado, atualiza os meus colegas.
+                if (meu in g.militares) {
+                    val (local, cols) = Alertas.detalheExtra(ctx, g.data, "Gratificado")
+                    Alertas.mudarExtra(ctx, g.data, "Gratificado", true, g.entrada, g.saida, local, cols.map { if (it == de) novo else it })
+                }
+                aviso = "Gratificado de ${dataCurta(g.data)}: ${nomeDoNumero(novo)} no lugar de ${nomeDoNumero(de)}."
+            }
+        }
+        versaoExtras++
+        Alertas.agendar(ctx)
+    }
+
     /** Gratificados de um dia: (horas e local, nomes dos militares). */
     fun gratificadosDoDia(d: LocalDate): List<Pair<String, List<String>>> {
         val o = try { JSONObject(prefs.getString("gratificadosTodos", "{}") ?: "{}") } catch (e: Exception) { return emptyList() }
@@ -686,7 +740,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun escalaDoDia(d: LocalDate): List<Pair<String, String>> {
         val com = trocaDoDia(d)
         val grat = gratificadosDoDia(d).flatMap { it.second }.toSet()
-        return Alertas.todosDoPdf(getApplication(), d).map { (nome, cod) ->
+        val doDia = Alertas.todosDoPdf(getApplication(), d)
+        // Todos os militares da escala desse mês: quem não tem nada escrito nesse dia aparece com "—".
+        val semCodigo = militaresDoMes(d).filter { m -> doDia.none { it.first == m } }.map { it to "—" }
+        return (doDia + semCodigo).map { (nome, cod) ->
             val eu = nome.endsWith(" ${numeroEscala.trim()}")
             val c = when {
                 eu -> turno(d)?.codigo ?: cod
