@@ -1749,7 +1749,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
         )
     }
     Quadro("GNR", "não conta para o dinheiro", Icons.Filled.Shield, CorServico,
-        apagar = if (tGuardado != null) ({ vm.definirTurno(d, null) }) else null) {
+        apagar = if (tGuardado != null || extrasGuardados.isNotEmpty()) ({ vm.apagarGnrDia(d) }) else null) {
             // O turno numa caixa com a cor da GNR (serviço, folga ou férias).
             val g = gnrDoDia(folga, t)
             val fundoTurno = if (g.fundo == Color.Transparent) MaterialTheme.colorScheme.surfaceVariant else g.fundo

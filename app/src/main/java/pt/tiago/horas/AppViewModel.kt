@@ -1288,6 +1288,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         quadrados = l
     }
 
+    /** Lixo do quadro GNR: apaga tudo desse dia — turno, troca, gratificado (desfaz a troca, se houver), tribunal e outros. */
+    fun apagarGnrDia(d: LocalDate) {
+        val ctx = getApplication<Application>()
+        if (Alertas.trocaGratificado(ctx, d) != null) desfazerTrocaGratificado(d)
+        Alertas.extras(ctx, d).forEach { (tipo, _, _) -> Alertas.mudarExtra(ctx, d, tipo, false, "", "") }
+        definirTurno(d, null)
+        versaoExtras++
+        Alertas.agendar(ctx)
+        aviso = "GNR de ${dataCurta(d)} apagado (turno, gratificados e outros serviços)."
+    }
+
     fun definirTurno(d: LocalDate, t: DiaEscala?) {
         // Voltar ao código do PDF (ou tirar o turno) desfaz a troca desse dia.
         if (t == null || t.codigo == meuCodigoPdf(d)) Alertas.tirarTroca(getApplication(), d)
