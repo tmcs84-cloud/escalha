@@ -242,6 +242,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Envia para a folha as alterações feitas sem internet. Para ao primeiro sinal de falta de rede. */
+    /** Arrumação ao abrir: apaga as cópias antigas da escala e dos gratificados, que nunca eram usadas. */
+    private fun limparCopias() {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            java.io.File(ctx.filesDir, "anexos").listFiles()?.forEach { f -> if (f.isFile) try { f.delete() } catch (_: Exception) {} }
+        }
+    }
+
     private suspend fun sincronizarFila() {
         trinco.lock()
         try {
@@ -288,6 +296,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        limparCopias()
         if (configurado) {
             // Mostra logo os últimos dados guardados no telemóvel (servem sem internet)…
             prefs.getString("cache", null)?.let { c -> try { aplicar(JSONObject(c), guardarCopia = false) } catch (_: Exception) {} }
@@ -708,7 +717,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val e = withContext(Dispatchers.IO) { Escala.ler(getApplication(), uri) }
                 if (!e.valida) throw Exception("Não encontrei os dias 1 a 31 neste PDF. É a escala da GNR?")
                 mesEscala = e.mes ?: mes
-                ficheiroImportado = try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
+                ficheiroImportado = null   // Na Escalha não se guarda cópia: só se leem os dados.
                 escala = e
             } catch (e: Exception) {
                 erro = "Não consegui ler a escala: ${e.message ?: e.javaClass.simpleName}"
@@ -900,7 +909,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val txt = Gratificados.lerTexto(getApplication(), uri)
                 val eGratificados = Anexos.semAcentos(txt).contains("gratificado")
                 if (eGratificados || tipo.startsWith("image/")) {
-                    ficheiroImportado = try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
+                    ficheiroImportado = null   // Na Escalha não se guarda cópia: só se leem os dados.
                     val l = Gratificados.ler(txt)
                     if (l.isEmpty()) erro = "Não encontrei gratificados neste ficheiro (dia e horário)."
                     else { gratificadosLidos = l; guardarGratificadosTodos(l) }
@@ -936,7 +945,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             ocupado = "A ler a folha dos gratificados…"
             try {
-                ficheiroImportado = try { withContext(Dispatchers.IO) { Anexos.copiar(getApplication(), uri) } } catch (_: Exception) { null }
+                ficheiroImportado = null   // Na Escalha não se guarda cópia: só se leem os dados.
                 val txt = Gratificados.lerTexto(getApplication(), uri)
                 val l = Gratificados.ler(txt)
                 if (l.isEmpty()) erro = "Não encontrei gratificados nesta folha (dia e horário)."
