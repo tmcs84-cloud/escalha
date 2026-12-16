@@ -117,9 +117,15 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
         for (l in linhas) {
             val esq = esquerda(l, limite)
             val iNum = esq.indexOfLast { numero.matches(it.t) }
-            if (iNum < 0) continue
-            val nome = esq.getOrNull(iNum - 1)?.t?.takeIf { it.any(Char::isLetter) }
-            val rotulo = listOfNotNull(nome, esq[iNum].t).joinToString(" ")
+            val rotulo = if (iNum >= 0) {
+                val nome = esq.getOrNull(iNum - 1)?.t?.takeIf { it.any(Char::isLetter) }
+                listOfNotNull(nome, esq[iNum].t).joinToString(" ")
+            } else {
+                // Militar só com nome, sem número (ex.: "Ferreira"): conta se tiver códigos nos dias.
+                val ws = esq.map { it.t }.filter { w -> w.any(Char::isLetter) }
+                if (ws.isEmpty() || ws.any { it.uppercase() in CABECALHOS } || l.letras.none { it.xc >= limite }) continue
+                ws.joinToString(" ")
+            }
             val porDia = sortedMapOf<Int, String>()
             for (c in l.letras.sortedBy { it.x0 }) {
                 if (c.xc < limite) continue
@@ -135,6 +141,9 @@ class Escala(private val letras: List<Letra>, private val texto: String) {
     }
 
     companion object {
+        /** Palavras da coluna dos nomes que não são militares (cabeçalhos e totais). */
+        private val CABECALHOS = setOf("APELIDO", "NOME", "Nº", "N°", "NO", "N.º", "TOTAL", "TOTAIS", "GUARDA", "POSTO", "MILITAR", "MILITARES")
+
         fun ler(ctx: Context, uri: Uri): Escala {
             PDFBoxResourceLoader.init(ctx.applicationContext)
             val letras = mutableListOf<Letra>()
