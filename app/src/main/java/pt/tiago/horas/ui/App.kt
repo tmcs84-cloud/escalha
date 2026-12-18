@@ -34,6 +34,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -2661,13 +2663,13 @@ private fun ImagemComZoom(imagem: androidx.compose.ui.graphics.ImageBitmap, fech
         val dens = androidx.compose.ui.platform.LocalDensity.current
         Box(Modifier.fillMaxSize()
             .pointerInput(Unit) {
-                androidx.compose.foundation.gestures.detectTransformGestures { c, pan, z, _ ->
+                detectTransformGestures { c, pan, z, _ ->
                     tx += pan.x; ty += pan.y
                     zoom(c.x, c.y, s * z)
                 }
             }
             .pointerInput(Unit) {
-                androidx.compose.foundation.gestures.detectTapGestures(onDoubleTap = { p ->
+                detectTapGestures(onDoubleTap = { p ->
                     if (s > 1.05f) zoom(p.x, p.y, 1f) else zoom(p.x, p.y, 2.5f)
                 })
             }) {
