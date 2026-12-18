@@ -795,6 +795,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         aviso = "GNR de ${dataCurta(d)} guardado."
     }
 
+    /** Dia cuja previsão do tempo abre logo em ecrã inteiro (toque na notificação). */
+    var verPrevisao by mutableStateOf<LocalDate?>(null)
+
+    /** Toque na notificação do alerta ou da previsão: abre esse dia e a previsão do tempo. */
+    fun abrirPrevisao(d: LocalDate) {
+        aPesquisar = false
+        abrir(d)
+        verPrevisao = d
+    }
+
     fun abrir(d: LocalDate) {
         emEdicao = dia(d) ?: Dia(data = d.toString(), valorHora = valorHora, notas = previsto(d)?.notas?.takeIf { it.isNotBlank() } ?: notaSolta(d))
     }

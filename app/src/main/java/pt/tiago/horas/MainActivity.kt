@@ -61,6 +61,12 @@ class MainActivity : ComponentActivity() {
             i.removeExtra("muros")
             return
         }
+        // Toque na notificação do alerta da escala ou da previsão: abre o dia, já com a previsão do tempo.
+        i?.getStringExtra("previsao")?.let { dia ->
+            i.removeExtra("previsao")
+            dataOuNull(dia)?.let { vm.abrirPrevisao(it) }
+            return
+        }
         // Toque na notificação de uma tarefa: abre o separador das tarefas.
         if (i?.getBooleanExtra("abrirTarefas", false) == true) {
             vm.recarregarTarefas()

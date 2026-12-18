@@ -324,9 +324,11 @@ object Alertas {
         val titulo = aviso ?: dia
         val corpo = if (aviso != null) "$dia\n$linhas" else linhas
         criarCanal(ctx)
-        val abrir = PendingIntent.getActivity(ctx, 0,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_IMMUTABLE)
+        // Ao tocar: abre a app nesse dia, já com a previsão do tempo em ecrã inteiro.
+        val abrir = PendingIntent.getActivity(ctx, 7_000_000 + d.toEpochDay().toInt(),
+            Intent(ctx, MainActivity::class.java).putExtra("previsao", d.toString())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val id = d.toEpochDay().toInt()
         // O alerta do dia anterior já não interessa (se o serviço desse dia já acabou): sai, com a previsão desse dia.
         val ontem = d.minusDays(1)

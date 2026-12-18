@@ -1181,7 +1181,7 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
                 }
             }
             CartaoGnr(vm, d)
-            PrevisaoDoDia(d)
+            PrevisaoDoDia(vm, d)
 
             if (!COLEGAS) Quadro("Muros", "horas pagas", Icons.Filled.Construction, Petroleo, apagar = {
                 if (inicial.row > 0) vm.apagarHoras(inicial.data, notas.trim())
@@ -2589,7 +2589,7 @@ private fun DialogoQuadrado(vm: AppViewModel, i: Int, fechar: () -> Unit) {
 
 /** Imagem da previsão do tempo do dia inteiro (igual às imagens das 6h e das 18h). Toca para ver maior. */
 @Composable
-private fun PrevisaoDoDia(d: LocalDate) {
+private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate) {
     val ctx = LocalContext.current
     // Aparece o dia todo (com ou sem serviço), até à meia-noite ou até ao fim do serviço, se for mais tarde.
     val fim = remember(d) { pt.tiago.horas.Previsao.fimJanela(ctx, d) }
@@ -2621,17 +2621,72 @@ private fun PrevisaoDoDia(d: LocalDate) {
     }
     val imagem = img ?: return
     var grande by remember(d) { mutableStateOf(false) }
+    // Veio do toque na notificação: abre logo a previsão em ecrã inteiro.
+    LaunchedEffect(vm.verPrevisao, d) {
+        if (vm.verPrevisao == d) { grande = true; vm.verPrevisao = null }
+    }
     Text("Previsão do tempo (dia inteiro)", fontWeight = FontWeight.Bold)
     androidx.compose.foundation.Image(imagem, "Previsão do tempo",
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { grande = true },
         contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
     if (grande) androidx.compose.ui.window.Dialog(onDismissRequest = { grande = false },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black).clickable { grande = false }, contentAlignment = Alignment.Center) {
-            androidx.compose.foundation.Image(imagem, "Previsão do tempo",
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+        ImagemComZoom(imagem) { grande = false }
+    }
+}
+
+/**
+ * Imagem em ecrã inteiro com zoom: dois dedos para aumentar/diminuir, um dedo para mexer,
+ * toque duplo para aumentar ali (ou voltar ao tamanho normal). Fecha no ✕ ou no botão de voltar.
+ */
+@Composable
+private fun ImagemComZoom(imagem: androidx.compose.ui.graphics.ImageBitmap, fechar: () -> Unit) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+        val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
+        val ih = bw * imagem.height / imagem.width   // altura da imagem com a largura do ecrã
+        var s by remember { mutableStateOf(1f) }
+        var tx by remember { mutableStateOf(0f) }
+        var ty by remember { mutableStateOf(if (ih < bh) (bh - ih) / 2 else 0f) }
+        // Não deixa a imagem sair do ecrã (se for mais pequena que o ecrã, fica ao centro).
+        fun limitar() {
+            val cw = bw * s; val ch = ih * s
+            tx = if (cw <= bw) (bw - cw) / 2 else tx.coerceIn(bw - cw, 0f)
+            ty = if (ch <= bh) (bh - ch) / 2 else ty.coerceIn(bh - ch, 0f)
         }
+        fun zoom(cx: Float, cy: Float, nova: Float) {
+            val n = nova.coerceIn(1f, 6f); val f = n / s
+            tx = cx - (cx - tx) * f; ty = cy - (cy - ty) * f; s = n
+            limitar()
+        }
+        val dens = androidx.compose.ui.platform.LocalDensity.current
+        Box(Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                androidx.compose.foundation.gestures.detectTransformGestures { c, pan, z, _ ->
+                    tx += pan.x; ty += pan.y
+                    zoom(c.x, c.y, s * z)
+                }
+            }
+            .pointerInput(Unit) {
+                androidx.compose.foundation.gestures.detectTapGestures(onDoubleTap = { p ->
+                    if (s > 1.05f) zoom(p.x, p.y, 1f) else zoom(p.x, p.y, 2.5f)
+                })
+            }) {
+            androidx.compose.foundation.Image(imagem, "Previsão do tempo",
+                Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                    .requiredSize(with(dens) { bw.toDp() }, with(dens) { ih.toDp() })
+                    .graphicsLayer {
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                        scaleX = s; scaleY = s; translationX = tx; translationY = ty
+                    },
+                contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+        }
+        IconButton(onClick = fechar, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))) {
+            Icon(Icons.Filled.Close, "Fechar", tint = androidx.compose.ui.graphics.Color.White)
+        }
+        Text("Dois dedos para aumentar · toque duplo para zoom", Modifier.align(Alignment.BottomCenter)
+            .padding(bottom = 18.dp).clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
+            .padding(horizontal = 14.dp, vertical = 6.dp), color = androidx.compose.ui.graphics.Color.White, fontSize = 13.sp)
     }
 }
 

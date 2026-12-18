@@ -580,9 +580,11 @@ object Previsao {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         Sons.criarCanal(ctx, TipoSom.ESCALA)
         val prev = resumoTexto(dia)
-        val abrir = PendingIntent.getActivity(ctx, 0,
-            Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_IMMUTABLE)
+        // Ao tocar: abre a app nesse dia, já com a previsão do tempo em ecrã inteiro.
+        val abrir = PendingIntent.getActivity(ctx, 7_000_000 + d.toEpochDay().toInt(),
+            Intent(ctx, MainActivity::class.java).putExtra("previsao", d.toString())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val alerta = alertaParaJuntar(ctx, d)
         val juntar = alerta != null
         val (titulo, texto, id) = if (alerta != null) {
