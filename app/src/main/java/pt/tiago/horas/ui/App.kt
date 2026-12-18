@@ -1143,9 +1143,19 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
     // Dia já guardado a que se tiraram as horas todas: apaga as horas e mantém as notas.
     val semHoras = inicial.row > 0 && atual.minutos == 0 && !manhaIncompleta && !tardeIncompleta
 
+    // Deslizar o dedo para a esquerda/direita: passa ao dia seguinte/anterior.
+    var arrasto by remember(inicial) { mutableStateOf(0f) }
+    val limiteArrasto = with(androidx.compose.ui.platform.LocalDensity.current) { 90.dp.toPx() }
     Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(if (inicial.row > 0) "Alterar dia" else "Novo dia") },
+        CenterAlignedTopAppBar(
+            // A data fica fixa no topo, ao centro.
+            title = {
+                val semana = d.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.forLanguageTag("pt-PT"))
+                    .replaceFirstChar { it.uppercase() }
+                Text("$semana ${"%02d/%02d/%d".format(d.dayOfMonth, d.monthValue, d.year)}",
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            },
             navigationIcon = { IconButton(onClick = { vm.emEdicao = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
             actions = {
                 if (inicial.row > 0) IconButton(onClick = { confirmarApagar = true }) { Icon(Icons.Filled.Delete, "Apagar") }
@@ -1155,7 +1165,21 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
     }) { pad ->
         Column(
             // imePadding: o ecrã encolhe quando o teclado abre, para nada ficar escondido.
-            Modifier.padding(pad).imePadding().padding(16.dp).verticalScroll(rememberScrollState()),
+            Modifier.padding(pad).imePadding()
+                .pointerInput(d) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            when {
+                                arrasto <= -limiteArrasto -> vm.abrir(d.plusDays(1))    // para a esquerda: dia seguinte
+                                arrasto >= limiteArrasto -> vm.abrir(d.minusDays(1))    // para a direita: dia anterior
+                            }
+                            arrasto = 0f
+                        },
+                        onDragCancel = { arrasto = 0f }
+                    ) { ch, dx -> ch.consume(); arrasto += dx }
+                }
+                .graphicsLayer { translationX = arrasto * 0.35f; alpha = 1f - (kotlin.math.abs(arrasto) / (limiteArrasto * 4)).coerceAtMost(0.4f) }
+                .padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             NavegarDias(vm, d)
@@ -1951,7 +1975,8 @@ private fun NavegarDias(vm: AppViewModel, d: LocalDate) {
         FilledTonalButton(onClick = { vm.abrir(d.minusDays(1)) }) {
             Icon(Icons.Filled.ChevronLeft, null); Text("Dia ${d.minusDays(1).dayOfMonth}")
         }
-        Text("${dataCurta(d)} ${d.year}", Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        Text("deslizar ⇆", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         FilledTonalButton(onClick = { vm.abrir(d.plusDays(1)) }) {
             Text("Dia ${d.plusDays(1).dayOfMonth}"); Icon(Icons.Filled.ChevronRight, null)
         }
