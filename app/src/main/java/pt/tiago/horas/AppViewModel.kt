@@ -752,7 +752,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val quem = if (eu) "eu" else nome
             (if (quem in grat) "$c + Gratificado" else c) to quem
-        }.sortedWith(compareBy({ !eTrabalho(it.first) }, { it.first }, { it.second }))
+        }.sortedWith(compareBy({ ordemEscala(it.first).first }, { ordemEscala(it.first).second }, { it.second }))
+    }
+
+    /**
+     * Ordem da "escala de todos": AT1, PO1, AT2, PO2, AT3, PO3; depois os outros serviços com horas
+     * (8/16, 9/17, 13/21…, pela hora de entrada); depois os tribunais; depois o resto (DSO, DSC, LF…), e "—" no fim.
+     */
+    private fun ordemEscala(codigo: String): Pair<Int, String> {
+        val c = codigo.substringBefore(" + ").trim()
+        val s = Codigos.slot(c)
+        Regex("""^(AT|PO)([123])""").find(s)?.let { m ->
+            return (m.groupValues[2].toInt() * 2 - (if (m.groupValues[1] == "AT") 1 else 0)) to s
+        }
+        val u = c.uppercase()
+        if ("TRIB" in u || u == "T" || u == "TR") return 20 to u
+        Regex("""(\d{1,2})(?::(\d{2}))?\s*[/\-]\s*(\d{1,2})""").find(c)?.let { m ->
+            return 10 to "%02d%s".format(m.groupValues[1].toInt(), m.groupValues[2].ifEmpty { "00" }) + u
+        }
+        return (if (c == "—" || c.isBlank()) 40 else 30) to u
     }
 
     /**
