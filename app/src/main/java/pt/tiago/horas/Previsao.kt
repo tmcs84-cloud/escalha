@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
@@ -37,34 +38,40 @@ import java.io.FileOutputStream
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.format.TextStyle
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Previsão do tempo para as horas de cada serviço (turno, gratificado, tribunal), em Lamego.
- * - O alerta das 18h sai sempre, mesmo sem internet (Alertas).
- * - Com internet às 18h, a previsão entra na mesma notificação (texto + imagem).
- * - Sem internet, a previsão vem numa segunda notificação assim que a ligação voltar,
- *   mesmo durante o serviço; depois de o serviço acabar já não é enviada.
+ * Previsão do tempo do DIA INTEIRO em Lamego (e até ao fim do serviço, se passar da meia-noite),
+ * no mesmo modelo das imagens das 6h e das 18h: temperatura, probabilidade de chuva (%) e
+ * quantidade (mm), rajadas, nascer/pôr do sol e avisos. As horas de serviço ficam destacadas.
+ * - Cada alerta (18h da véspera e 1 hora antes do serviço) sai logo, mesmo sem internet.
+ * - A previsão é pedida nesse momento, por isso é sempre a mais recente; com internet junta-se
+ *   ao alerta, sem internet vem numa segunda notificação assim que a ligação voltar.
+ * - Na app, a imagem aparece todo o dia (até à meia-noite, ou até ao fim do serviço).
  */
 object Previsao {
     private const val LAT = 41.097
     private const val LON = -7.808
-    private const val LOCAL = "📍 Lamego, Portugal"
     private const val AREA_IPMA = "VIS"   // distrito de Viseu
     /** Se a previsão chegar até 3 minutos depois do alerta, junta-se à mesma notificação. */
     private const val JUNTAR_MS = 3 * 60 * 1000L
     private const val ID_SEGUNDA = 500_000
+    private val LOCAL get() = if (COLEGAS) "Lamego" else "Lamego e Figueira"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("config", Context.MODE_PRIVATE)
 
     class Servico(val nome: String, val inicio: LocalDateTime, val fim: LocalDateTime)
-    class Hora(val t: LocalDateTime, val temp: Double, val chuva: Int, val codigo: Int, val vento: Double, val rajada: Double, val dia: Boolean)
+    class Hora(val t: LocalDateTime, val temp: Double, val chuva: Int, val mm: Double, val codigo: Int,
+               val vento: Double, val rajada: Double, val dia: Boolean)
     class Aviso(val nivel: String, val tipo: String, val inicio: LocalDateTime, val fim: LocalDateTime)
-    class Bloco(val s: Servico, val horas: List<Hora>, val avisos: List<Aviso>)
+    class Dia(val d: LocalDate, val horas: List<Hora>, val avisos: List<Aviso>, val servicos: List<Servico>,
+              val max: Double, val min: Double, val mm: Double, val nascer: LocalTime?, val por: LocalTime?,
+              val feita: LocalDateTime)
 
     /* ---------- serviços do dia ---------- */
 
@@ -80,7 +87,7 @@ object Previsao {
         return ini to fim
     }
 
-    private fun hh(t: LocalDateTime, saida: Boolean = false): String {
+    fun hh(t: LocalDateTime, saida: Boolean = false): String {
         val h = if (saida && t.hour == 0 && t.minute == 0) 24 else t.hour
         return "${h}h" + if (t.minute == 0) "" else "%02d".format(t.minute)
     }
@@ -103,13 +110,23 @@ object Previsao {
         return out.sortedBy { it.inicio }
     }
 
+    /** Fim do último serviço do dia (null = sem serviço). */
+    fun fimDoDia(ctx: Context, d: LocalDate): LocalDateTime? = servicos(ctx, d).maxOfOrNull { it.fim }
+
+    /** Até quando a previsão deste dia interessa: meia-noite, ou o fim do serviço se for mais tarde. */
+    fun fimJanela(ctx: Context, d: LocalDate): LocalDateTime {
+        val meiaNoite = d.plusDays(1).atStartOfDay()
+        val fs = fimDoDia(ctx, d) ?: return meiaNoite
+        return if (fs.isAfter(meiaNoite)) fs else meiaNoite
+    }
+
     /* ---------- pedir a previsão (espera pela internet) ---------- */
 
-    /** Marca a previsão do dia d: corre logo que houver Wi-Fi ou dados móveis. */
+    /** Pede a previsão do dia d, já: corre logo que houver Wi-Fi ou dados móveis, com os dados desse momento. */
     fun pedir(ctx: Context, d: LocalDate, notificar: Boolean = true) {
-        if (servicos(ctx, d).isEmpty()) return   // folga: sem previsão
         // A previsão só existe para os próximos 15 dias.
         if (d.isAfter(LocalDate.now().plusDays(15))) return
+        if (fimJanela(ctx, d).isBefore(LocalDateTime.now())) return
         val pedido = OneTimeWorkRequestBuilder<PrevisaoWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.LINEAR, 2, TimeUnit.MINUTES)
@@ -120,15 +137,18 @@ object Previsao {
             if (notificar) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, pedido)
     }
 
-    /** O alerta das 18h acabou de sair: guarda a hora para a previsão se poder juntar a ele. */
-    fun alertaMostrado(ctx: Context, d: LocalDate) {
-        prefs(ctx).edit().putString("alertaMostrado", "$d|${System.currentTimeMillis()}").apply()
+    /** Um alerta acabou de sair: guarda-o para a previsão se juntar a ele (com o mesmo título e texto). */
+    fun alertaMostrado(ctx: Context, d: LocalDate, titulo: String, corpo: String) {
+        val o = JSONObject().put("d", d.toString()).put("ms", System.currentTimeMillis()).put("t", titulo).put("c", corpo)
+        prefs(ctx).edit().putString("alertaMostrado", o.toString()).apply()
     }
 
-    private fun juntarAoAlerta(ctx: Context, d: LocalDate): Boolean {
-        val v = prefs(ctx).getString("alertaMostrado", "") ?: ""
-        val ms = v.substringAfter("|", "").toLongOrNull() ?: return false
-        return v.substringBefore("|") == d.toString() && System.currentTimeMillis() - ms in 0..JUNTAR_MS
+    /** (título, texto) do alerta a que a previsão se junta; null se já passou muito tempo. */
+    private fun alertaParaJuntar(ctx: Context, d: LocalDate): Pair<String, String>? {
+        val o = try { JSONObject(prefs(ctx).getString("alertaMostrado", "") ?: "") } catch (e: Exception) { return null }
+        if (o.optString("d") != d.toString()) return null
+        if (System.currentTimeMillis() - o.optLong("ms") !in 0..JUNTAR_MS) return null
+        return o.optString("t") to o.optString("c")
     }
 
     /* ---------- dados (Open-Meteo e IPMA) ---------- */
@@ -136,24 +156,9 @@ object Previsao {
     private val http by lazy { OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build() }
 
     private fun get(url: String): String {
-        http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+        http.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").build()).execute().use { r ->
             if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
             return r.body?.string() ?: throw java.io.IOException("vazio")
-        }
-    }
-
-    private fun horas(d: LocalDate): List<Hora> {
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON" +
-            "&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_gusts_10m,is_day" +
-            "&timezone=Europe%2FLisbon&start_date=$d&end_date=${d.plusDays(1)}"
-        val h = JSONObject(get(url)).getJSONObject("hourly")
-        val t = h.getJSONArray("time")
-        fun n(a: JSONArray, i: Int) = if (a.isNull(i)) 0.0 else a.optDouble(i, 0.0)
-        val te = h.getJSONArray("temperature_2m"); val pp = h.getJSONArray("precipitation_probability")
-        val wc = h.getJSONArray("weather_code"); val ws = h.getJSONArray("wind_speed_10m")
-        val wg = h.getJSONArray("wind_gusts_10m"); val dia = h.getJSONArray("is_day")
-        return (0 until t.length()).map { i ->
-            Hora(LocalDateTime.parse(t.getString(i)), n(te, i), n(pp, i).roundToInt(), n(wc, i).toInt(), n(ws, i), n(wg, i), n(dia, i) > 0.5)
         }
     }
 
@@ -167,15 +172,36 @@ object Previsao {
         }
     } catch (e: Exception) { emptyList() }   // sem avisos do IPMA, a previsão sai na mesma
 
-    /** Vai buscar tudo e faz os blocos de cada serviço. */
-    fun obter(ctx: Context, d: LocalDate): List<Bloco> {
-        val todos = horas(d)
-        val avs = avisos()
-        return servicos(ctx, d).map { s ->
-            val ini = s.inicio.withMinute(0)
-            val hs = todos.filter { !it.t.isBefore(ini) && it.t.isBefore(s.fim) }
-            Bloco(s, hs, avs.filter { it.inicio.isBefore(s.fim) && it.fim.isAfter(s.inicio) })
-        }
+    /** Vai buscar tudo para o dia d (dia inteiro + até ao fim do serviço). */
+    fun obter(ctx: Context, d: LocalDate): Dia {
+        val sv = servicos(ctx, d)
+        val ini = d.atStartOfDay()
+        val fim = fimJanela(ctx, d)
+        val url = "https://api.open-meteo.com/v1/forecast?latitude=$LAT&longitude=$LON" +
+            "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m,is_day" +
+            "&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset" +
+            "&timezone=Europe%2FLisbon&start_date=$d&end_date=${fim.toLocalDate().let { if (it.isAfter(d)) it else d }}"
+        val js = JSONObject(get(url))
+        val h = js.getJSONObject("hourly")
+        val t = h.getJSONArray("time")
+        fun n(a: JSONArray, i: Int) = if (a.isNull(i)) 0.0 else a.optDouble(i, 0.0)
+        val te = h.getJSONArray("temperature_2m"); val pp = h.getJSONArray("precipitation_probability")
+        val pr = h.getJSONArray("precipitation"); val wc = h.getJSONArray("weather_code")
+        val ws = h.getJSONArray("wind_speed_10m"); val wg = h.getJSONArray("wind_gusts_10m"); val di = h.getJSONArray("is_day")
+        val horas = (0 until t.length()).map { i ->
+            Hora(LocalDateTime.parse(t.getString(i)), n(te, i), n(pp, i).roundToInt(), n(pr, i), n(wc, i).toInt(),
+                n(ws, i), n(wg, i), n(di, i) > 0.5)
+        }.filter { !it.t.isBefore(ini) && it.t.isBefore(fim) }
+        val dl = js.optJSONObject("daily")
+        fun dv(k: String) = dl?.optJSONArray(k)?.let { if (it.isNull(0)) null else it.optDouble(0) }
+        fun dt(k: String) = try { dl?.optJSONArray(k)?.optString(0)?.let { LocalDateTime.parse(it).toLocalTime() } } catch (e: Exception) { null }
+        val doDia = horas.filter { it.t.toLocalDate() == d }.ifEmpty { horas }
+        val avs = avisos().filter { it.inicio.isBefore(fim) && it.fim.isAfter(ini) }
+        return Dia(d, horas, avs, sv,
+            dv("temperature_2m_max") ?: doDia.maxOfOrNull { it.temp } ?: 0.0,
+            dv("temperature_2m_min") ?: doDia.minOfOrNull { it.temp } ?: 0.0,
+            dv("precipitation_sum") ?: doDia.sumOf { it.mm },
+            dt("sunrise"), dt("sunset"), LocalDateTime.now())
     }
 
     /* ---------- resumo em texto ---------- */
@@ -201,141 +227,328 @@ object Previsao {
 
     private fun graus(x: Double) = "${x.roundToInt()}°"
 
-    /** Linhas do resumo de um bloco (para a imagem). */
-    private fun linhas(b: Bloco): List<String> {
-        if (b.horas.isEmpty()) return listOf("Sem previsão para estas horas")
-        val l = mutableListOf<String>()
-        l += "🌡️ Mín. ${graus(b.horas.minOf { it.temp })} · Máx. ${graus(b.horas.maxOf { it.temp })}"
-        val maxChuva = b.horas.maxOf { it.chuva }
-        val inicioChuva = b.horas.firstOrNull { it.chuva >= 40 }
-        l += when {
-            maxChuva < 20 -> "💧 Sem chuva prevista"
-            inicioChuva != null -> "💧 Chuva $maxChuva% a partir das ${hh(inicioChuva.t)}"
-            else -> "💧 Chuva pouco provável ($maxChuva%)"
-        }
-        val vento = b.horas.maxOf { it.vento }.roundToInt()
-        val rajada = b.horas.maxOf { it.rajada }.roundToInt()
-        l += "💨 Vento até $vento km/h" + if (rajada >= 50) " (rajadas $rajada km/h)" else ""
-        if (b.horas.any { it.codigo == 45 || it.codigo == 48 }) l += "🌫️ Nevoeiro"
-        if (b.horas.minOf { it.temp } <= 1.0) l += "❄️ Risco de geada"
-        return l
-    }
+    private fun mmTxt(x: Double) = (if (x < 10) "%.1f".format(Locale.ROOT, x) else "${x.roundToInt()}").replace(".", ",")
 
-    /** Resumo numa linha, ex.: "🌧️ 4°–8°, chuva 70% a partir das 19h, vento 30 km/h · ⚠️ Aviso amarelo de chuva". */
-    fun resumo(b: Bloco): String {
-        if (b.horas.isEmpty()) return "sem previsão"
-        val pior = b.horas.maxByOrNull { gravidade(it.codigo) * 10 + if (it.dia) 1 else 0 }!!
-        val p = mutableListOf("${icone(pior.codigo, pior.dia)} ${graus(b.horas.minOf { it.temp })}–${graus(b.horas.maxOf { it.temp })}")
-        val maxChuva = b.horas.maxOf { it.chuva }
-        val inicioChuva = b.horas.firstOrNull { it.chuva >= 40 }
+    /** Resumo numa linha de umas horas, ex.: "🌧️ 4°–8°, chuva 70% a partir das 19h (2,4 mm), rajadas 55 km/h". */
+    fun resumo(hs: List<Hora>): String {
+        if (hs.isEmpty()) return "sem previsão"
+        val pior = hs.maxByOrNull { gravidade(it.codigo) * 10 + if (it.dia) 1 else 0 }!!
+        val p = mutableListOf("${icone(pior.codigo, pior.dia)} ${graus(hs.minOf { it.temp })}–${graus(hs.maxOf { it.temp })}")
+        val maxChuva = hs.maxOf { it.chuva }
+        val inicioChuva = hs.firstOrNull { it.chuva >= 40 }
+        val mm = hs.sumOf { it.mm }
         p += when {
-            maxChuva < 20 -> "sem chuva"
-            inicioChuva != null -> "chuva $maxChuva% a partir das ${hh(inicioChuva.t)}"
+            maxChuva < 20 -> "sem chuva ($maxChuva%)"
+            inicioChuva != null -> "chuva $maxChuva% a partir das ${hh(inicioChuva.t)}" + if (mm >= 0.1) " (${mmTxt(mm)} mm)" else ""
             else -> "chuva $maxChuva%"
         }
-        val rajada = b.horas.maxOf { it.rajada }.roundToInt()
-        p += "vento ${b.horas.maxOf { it.vento }.roundToInt()} km/h" + if (rajada >= 50) " (rajadas $rajada)" else ""
-        if (b.horas.any { it.codigo == 45 || it.codigo == 48 }) p += "nevoeiro"
-        if (b.horas.minOf { it.temp } <= 1.0) p += "risco de geada"
-        var txt = p.joinToString(", ")
-        b.avisos.forEach { a -> txt += " · ⚠️ Aviso ${nivelTxt(a.nivel)} de ${a.tipo.lowercase()}" }
-        return txt
+        p += "rajadas ${hs.maxOf { it.rajada }.roundToInt()} km/h"
+        if (hs.any { it.codigo == 45 || it.codigo == 48 }) p += "nevoeiro"
+        if (hs.minOf { it.temp } <= 1.0) p += "risco de geada"
+        return p.joinToString(", ")
     }
 
-    fun resumoTodos(bs: List<Bloco>): String =
-        if (bs.size == 1) resumo(bs[0]) else bs.joinToString("\n") { "${it.s.nome}: ${resumo(it)}" }
+    /** Texto da notificação: cada serviço com a sua previsão, depois o dia e os avisos. */
+    fun resumoTexto(dia: Dia): String {
+        val l = mutableListOf<String>()
+        dia.servicos.forEach { s ->
+            val hs = dia.horas.filter { !it.t.isBefore(s.inicio.withMinute(0)) && it.t.isBefore(s.fim) }
+            l += "${s.nome} ${hh(s.inicio)}–${hh(s.fim, saida = true)}: ${resumo(hs)}"
+        }
+        l += "Dia: máx. ${graus(dia.max)} / mín. ${graus(dia.min)} · chuva ${dia.horas.maxOfOrNull { it.chuva } ?: 0}% · ${mmTxt(dia.mm)} mm"
+        alertas(dia).forEach { l += "⚠️ ${it.first}" }
+        return l.joinToString("\n")
+    }
 
-    /* ---------- imagem ---------- */
+    /** Alertas do dia (como nas imagens das 6h e das 18h): avisos do IPMA e o que for perigoso, mesmo sem aviso. */
+    fun alertas(dia: Dia): List<Pair<String, String>> {
+        val l = mutableListOf<Pair<String, String>>()
+        fun quando(a: Aviso): String {
+            val f = if (a.fim.toLocalDate() != dia.d) " de ${"%02d/%02d".format(a.fim.dayOfMonth, a.fim.monthValue)}" else ""
+            return "${hh(a.inicio)} às ${hh(a.fim, saida = true)}$f"
+        }
+        dia.avisos.sortedByDescending { listOf("yellow", "orange", "red").indexOf(it.nivel) }.forEach { a ->
+            l += "${a.tipo}: aviso ${nivelTxt(a.nivel)}, ${quando(a)}" to a.nivel
+        }
+        val hs = dia.horas
+        if (hs.isEmpty()) return l.take(4)
+        val tipos = dia.avisos.joinToString(" ") { it.tipo.lowercase() }
+        hs.maxByOrNull { it.rajada }?.takeIf { it.rajada >= 60 && "vento" !in tipos }?.let {
+            l += "Vento: rajadas até ${it.rajada.roundToInt()} km/h (${hh(it.t)}, sem aviso)" to "alerta"
+        }
+        hs.firstOrNull { it.codigo in 95..99 }?.takeIf { "trovoada" !in tipos }?.let { l += "Trovoada possível a partir das ${hh(it.t)}" to "alerta" }
+        hs.firstOrNull { it.codigo in 71..77 || it.codigo == 85 || it.codigo == 86 }?.takeIf { "neve" !in tipos }?.let {
+            l += "Neve possível a partir das ${hh(it.t)}" to "alerta"
+        }
+        if (dia.mm >= 20 && "precipita" !in tipos && "chuva" !in tipos) l += "Chuva forte: ${mmTxt(dia.mm)} mm no dia" to "alerta"
+        val minimo = hs.minOf { it.temp }
+        if (minimo <= 1.0 && "frio" !in tipos) l += (if (minimo <= 0.0) "Geada: mín. ${graus(minimo)}" else "Risco de geada: mín. ${graus(minimo)}") to "alerta"
+        hs.firstOrNull { it.codigo == 45 || it.codigo == 48 }?.takeIf { "nevoeiro" !in tipos }?.let { l += "Nevoeiro a partir das ${hh(it.t)}" to "alerta" }
+        if (hs.maxOf { it.temp } >= 35 && "quente" !in tipos && "calor" !in tipos) l += "Calor: máx. ${graus(hs.maxOf { it.temp })}" to "alerta"
+        return l.take(4)
+    }
+
+    /* ---------- desenho (mesmo modelo das imagens das 6h e das 18h) ---------- */
 
     private const val L = 1200
     private const val M = 48f
+    private const val COLS = 12
+    private val BG = Color.parseColor("#FCFCFB"); private val INK = Color.parseColor("#0B0B0B"); private val INK2 = Color.parseColor("#52514E")
+    private val GRID = Color.parseColor("#E4E3DE"); private val NIGHT = Color.parseColor("#EEEEF4")
+    private val TEMP = Color.parseColor("#EB6834"); private val RAIN = Color.parseColor("#2A78D6"); private val RAIN_L = Color.parseColor("#A9CBF2")
+    private val WIND = Color.parseColor("#1BAF7A"); private val WARN = Color.parseColor("#C0392B"); private val WARN_BG = Color.parseColor("#FDECEA")
+    private val CLOUD = Color.parseColor("#9A9CA3"); private val SUN = Color.parseColor("#EDA100"); private val MOON = Color.parseColor("#6F73A8")
+    private val SERV = Color.parseColor("#FFE7D3"); private val SERV_INK = Color.parseColor("#C4501A")
 
-    private fun pincel(tam: Float, cor: Int, negrito: Boolean = false, centro: Boolean = false) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = tam; color = cor
+    private fun pincel(tam: Float, cor: Int, negrito: Boolean = false, alinhar: Paint.Align = Paint.Align.LEFT) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = tam; color = cor; textAlign = alinhar
         typeface = if (negrito) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        if (centro) textAlign = Paint.Align.CENTER
+    }
+
+    private fun cheio(cor: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cor; style = Paint.Style.FILL }
+
+    private fun linha(cor: Int, w: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = cor; strokeWidth = w; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
 
     private val tracejado = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#9AA5B1"); strokeWidth = 3f; style = Paint.Style.STROKE
-        pathEffect = DashPathEffect(floatArrayOf(18f, 12f), 0f)
+        color = Color.parseColor("#BDBCB5"); strokeWidth = 2.5f; style = Paint.Style.STROKE
+        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
     }
 
     private fun corAviso(n: String) = when (n) {
-        "yellow" -> Color.parseColor("#F2C200"); "orange" -> Color.parseColor("#F28C00"); "red" -> Color.parseColor("#D93025")
-        else -> Color.GRAY
+        "yellow" -> Color.parseColor("#E0B000"); "orange" -> Color.parseColor("#F28C00"); "red" -> Color.parseColor("#D93025")
+        else -> WARN
     }
 
-    /** Colunas a mostrar: no máximo 12 (de 2 em 2 horas se o serviço for comprido). */
-    private fun colunas(hs: List<Hora>): List<Hora> {
-        val passo = ceil(hs.size / 12.0).toInt().coerceAtLeast(1)
-        return hs.filterIndexed { i, _ -> i % passo == 0 }
+    private fun tipo(c: Int, dia: Boolean) = when (c) {
+        0, 1 -> if (dia) "sun" else "moon"
+        2 -> if (dia) "sunc" else "moonc"
+        45, 48 -> "fog"
+        in 51..67, in 80..82 -> "rain"
+        in 71..77, 85, 86 -> "snow"
+        in 95..99 -> "storm"
+        else -> "cloud"
     }
 
-    private const val ALT_TOPO = 150
-    private const val ALT_TITULO = 76
-    private const val ALT_FAIXA = 250
-    private const val ALT_LINHA = 54
-    private const val ALT_AVISO = 84
-    private const val ALT_TRACO = 34
+    /** Ícone desenhado (igual ao das imagens das 6h e das 18h). u = tamanho de uma unidade em px. */
+    private fun desenharIcone(c: Canvas, cx: Float, cy: Float, k: String, fundo: Int, u: Float = 3.4f) {
+        fun X(x: Float) = cx + x * u
+        fun Y(y: Float) = cy - y * u
+        fun circ(x: Float, y: Float, r: Float, cor: Int) = c.drawCircle(X(x), Y(y), r * u, cheio(cor))
+        fun traco(x1: Float, y1: Float, x2: Float, y2: Float, cor: Int, w: Float) = c.drawLine(X(x1), Y(y1), X(x2), Y(y2), linha(cor, w * u * 0.75f))
+        fun nuvem(dy: Float) {
+            circ(-3f, dy, 3f, CLOUD); circ(1f, 2f + dy, 4f, CLOUD); circ(4.6f, dy, 2.8f, CLOUD)
+            c.drawRect(X(-3f), Y(dy + 0.2f), X(4.6f), Y(dy - 3f), cheio(CLOUD))
+        }
+        when (k) {
+            "sun" -> {
+                circ(0f, 0f, 4f, SUN)
+                for (i in 0 until 8) {
+                    val a = i * Math.PI / 4
+                    traco((5.4 * cos(a)).toFloat(), (5.4 * sin(a)).toFloat(), (7.4 * cos(a)).toFloat(), (7.4 * sin(a)).toFloat(), SUN, 1.2f)
+                }
+            }
+            "moon", "moonc" -> { circ(-1f, 2f, 4f, MOON); circ(1f, 3.4f, 3.5f, fundo); if (k == "moonc") nuvem(-3f) }
+            "sunc" -> { circ(-3f, 3f, 3.4f, SUN); nuvem(-2f) }
+            "fog" -> for (yy in listOf(3f, 0f, -3f)) traco(-6f, yy, 6f, yy, CLOUD, 1.6f)
+            else -> {
+                nuvem(2f)
+                for (xx in listOf(-3f, 0.8f, 4.4f)) {
+                    if (k == "rain") traco(xx, -2.6f, xx - 1f, -6f, RAIN, 1.4f)
+                    if (k == "snow") circ(xx, -4.6f, 1.1f, RAIN_L)
+                }
+                if (k == "storm") {
+                    val p = Path()
+                    listOf(1.5f to -1f, -1.5f to -4.6f, 0.4f to -4.6f, -1f to -8f, 3f to -3.6f, 1f to -3.6f).forEachIndexed { i, (x, y) ->
+                        if (i == 0) p.moveTo(X(x), Y(y)) else p.lineTo(X(x), Y(y))
+                    }
+                    p.close(); c.drawPath(p, cheio(SUN))
+                }
+            }
+        }
+    }
 
-    private fun alturaBloco(b: Bloco) = ALT_TITULO + ALT_TRACO + ALT_FAIXA + ALT_TRACO + linhas(b).size * ALT_LINHA + 16 +
-        (if (b.avisos.isNotEmpty()) ALT_TRACO + b.avisos.size * ALT_AVISO else 0)
+    private fun hora2(t: LocalDateTime) = "%02dh".format(t.hour)
 
-    fun desenhar(d: LocalDate, bs: List<Bloco>): Bitmap {
-        val alt = ALT_TOPO + bs.sumOf { ALT_TRACO + alturaBloco(it) } + 24
+    private const val H_TOPO = 262
+    private const val H_HORAS = 46
+    private const val H_TIT = 58
+    private const val H_ICON = 120
+    private const val H_TEMP = 230
+    private const val H_CHUVA = 220
+    private const val H_VENTO = 210
+
+    private fun alturaBloco() = 64 + H_ICON + H_HORAS + 3 * (H_TIT + H_HORAS) + H_TEMP + H_CHUVA + H_VENTO + 16
+
+    /** Imagem completa do dia (para ver na app): blocos de 12 horas, como nas imagens das 6h e das 18h. */
+    fun desenhar(dia: Dia): Bitmap {
+        val als = alertas(dia)
+        val blocos = dia.horas.chunked(COLS)
+        val hAlertas = if (als.isEmpty()) 0 else als.size * 56 + 24 + 20
+        val hServ = 24 + max(1, dia.servicos.size) * 50 + 10
+        val alt = H_TOPO + hAlertas + hServ + blocos.size * alturaBloco() + 80
         val bmp = Bitmap.createBitmap(L, alt, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        c.drawColor(Color.parseColor("#F7F9FC"))
-        val escuro = Color.parseColor("#1F2933"); val cinza = Color.parseColor("#616E7C"); val azul = Color.parseColor("#1E6FD9")
-        fun traco(y: Float) = c.drawLine(M, y, L - M, y, tracejado)
+        c.drawColor(BG)
+        var y = topo(c, dia)
+        fun sep(yy: Float) = c.drawLine(M, yy, L - M, yy, tracejado)
 
-        // Topo: local e dia.
-        c.drawText(LOCAL, M, 70f, pincel(48f, escuro, true))
-        val semana = d.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.forLanguageTag("pt-PT"))
-        c.drawText("Previsão para $semana ${"%02d/%02d".format(d.dayOfMonth, d.monthValue)}", M, 122f, pincel(34f, cinza))
-        var y = ALT_TOPO.toFloat()
+        // Avisos.
+        if (als.isNotEmpty()) {
+            val bh = als.size * 56f + 24f
+            c.drawRoundRect(RectF(M, y, L - M, y + bh), 24f, 24f, cheio(WARN_BG))
+            als.forEachIndexed { i, (txt, nivel) ->
+                val yy = y + 12f + i * 56f + 28f
+                val p = Path().apply { moveTo(M + 26f, yy + 14f); lineTo(M + 62f, yy + 14f); lineTo(M + 44f, yy - 18f); close() }
+                c.drawPath(p, cheio(corAviso(nivel)))
+                c.drawText(txt, M + 84f, yy + 11f, pincel(30f, INK, negrito = nivel != "alerta"))
+            }
+            y += bh + 20f
+        }
 
-        for (b in bs) {
-            traco(y + ALT_TRACO / 2f); y += ALT_TRACO
-            // Serviço e horas.
-            c.drawText("${b.s.nome} · ${hh(b.s.inicio)}–${hh(b.s.fim, saida = true)}", M, y + 52f, pincel(40f, escuro, true))
-            y += ALT_TITULO
-            traco(y + ALT_TRACO / 2f); y += ALT_TRACO
+        // Serviços do dia (destacados a laranja nos gráficos).
+        sep(y); y += 24f
+        if (dia.servicos.isEmpty()) {
+            c.drawText("Sem serviço neste dia", M, y + 34f, pincel(32f, INK2)); y += 50f
+        } else dia.servicos.forEach { s ->
+            c.drawRoundRect(RectF(M, y + 8f, M + 34f, y + 38f), 8f, 8f, cheio(SERV))
+            c.drawRoundRect(RectF(M, y + 8f, M + 34f, y + 38f), 8f, 8f, linha(SERV_INK, 3f))
+            c.drawText("${s.nome} · ${hh(s.inicio)}–${hh(s.fim, saida = true)}", M + 52f, y + 34f, pincel(32f, INK, true))
+            y += 50f
+        }
+        y += 10f
 
-            // Faixa: ícone, hora por baixo, temperatura (e chuva, se houver).
-            val cols = colunas(b.horas)
-            if (cols.isEmpty()) {
-                c.drawText("Sem dados para estas horas", L / 2f, y + ALT_FAIXA / 2f, pincel(34f, cinza, centro = true))
-            } else {
-                val w = (L - 2 * M) / cols.size
-                cols.forEachIndexed { i, h ->
-                    val x = M + w * i + w / 2
-                    c.drawText(icone(h.codigo, h.dia), x, y + 78f, pincel(64f, escuro, centro = true))
-                    c.drawText(hh(h.t), x, y + 128f, pincel(30f, cinza, centro = true))
-                    c.drawText(graus(h.temp), x, y + 176f, pincel(36f, escuro, true, centro = true))
-                    if (h.chuva >= 20) c.drawText("${h.chuva}%", x, y + 220f, pincel(28f, azul, centro = true))
+        // Blocos de 12 horas.
+        val w = (L - 2 * M) / COLS
+        fun xc(i: Int) = M + w * i + w / 2
+        val servico = { t: LocalDateTime -> dia.servicos.any { !t.isBefore(it.inicio.withMinute(0)) && t.isBefore(it.fim) } }
+        for (hs in blocos) {
+            sep(y)
+            val fimB = hs.last().t.plusHours(1)
+            c.drawText("Das ${hora2(hs.first().t)} às ${if (fimB.hour == 0) "24h" else hora2(fimB)}" +
+                if (hs.first().t.toLocalDate() != dia.d) " (dia ${hs.first().t.dayOfMonth})" else "",
+                M, y + 46f, pincel(34f, INK, true))
+            y += 64f
+            val y0 = y
+            val yFim = y + alturaBloco() - 64 - 16
+            // Fundo: noite e horas de serviço.
+            hs.forEachIndexed { i, h ->
+                val r = RectF(M + w * i, y0, M + w * (i + 1), yFim)
+                if (!h.dia) c.drawRect(r, cheio(NIGHT))
+                if (servico(h.t)) c.drawRect(r, cheio(Color.argb(150, Color.red(SERV), Color.green(SERV), Color.blue(SERV))))
+            }
+            fun horas(yy: Float) {
+                hs.forEachIndexed { i, h ->
+                    val s = servico(h.t)
+                    c.drawText(hora2(h.t), xc(i), yy + 32f, pincel(27f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
                 }
             }
-            y += ALT_FAIXA
-            traco(y + ALT_TRACO / 2f); y += ALT_TRACO
-
-            // Resumo.
-            linhas(b).forEach { t -> c.drawText(t, M, y + 40f, pincel(34f, escuro)); y += ALT_LINHA }
-            y += 16
-
-            // Avisos do IPMA, com a cor do aviso.
-            if (b.avisos.isNotEmpty()) {
-                traco(y + ALT_TRACO / 2f); y += ALT_TRACO
-                b.avisos.forEach { a ->
-                    val r = RectF(M, y + 8f, L - M, y + ALT_AVISO - 8f)
-                    c.drawRoundRect(r, 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = corAviso(a.nivel) })
-                    val ate = "até ${hh(a.fim)} de ${"%02d/%02d".format(a.fim.dayOfMonth, a.fim.monthValue)}"
-                    val cor = if (a.nivel == "yellow") escuro else Color.WHITE
-                    c.drawText("⚠️ Aviso ${nivelTxt(a.nivel)} · ${a.tipo} · $ate", M + 24f, y + 54f, pincel(32f, cor, true))
-                    y += ALT_AVISO
-                }
+            // Ícones.
+            hs.forEachIndexed { i, h ->
+                val fundo = if (servico(h.t)) SERV else if (!h.dia) NIGHT else BG
+                desenharIcone(c, xc(i), y + H_ICON / 2f + 6f, tipo(h.codigo, h.dia), fundo)
             }
+            y += H_ICON; horas(y); y += H_HORAS
+
+            // Temperatura.
+            sep(y + 4f); c.drawText("Temperatura (°C)", M, y + 42f, pincel(30f, INK, true)); y += H_TIT
+            val tv = hs.map { it.temp }
+            val lo = tv.min(); val hi = tv.max(); val pad = max(hi - lo, 4.0)
+            val vMin = lo - 0.22 * pad; val vMax = hi + 0.5 * pad
+            fun yt(v: Double) = (y + H_TEMP - (v - vMin) / (vMax - vMin) * H_TEMP).toFloat()
+            val path = Path()
+            tv.forEachIndexed { i, v -> if (i == 0) path.moveTo(xc(i), yt(v)) else path.lineTo(xc(i), yt(v)) }
+            c.drawPath(path, linha(TEMP, 6f))
+            tv.forEachIndexed { i, v ->
+                c.drawCircle(xc(i), yt(v), 9f, cheio(TEMP)); c.drawCircle(xc(i), yt(v), 9f, linha(BG, 3f))
+                c.drawText("${v.roundToInt()}°", xc(i), yt(v) - 20f, pincel(28f, INK, v.roundToInt() == hi.roundToInt(), Paint.Align.CENTER))
+            }
+            y += H_TEMP; horas(y); y += H_HORAS
+
+            // Chuva: probabilidade (%) e quantidade (mm).
+            sep(y + 4f); c.drawText("Chuva: probabilidade (%) e quantidade (mm)", M, y + 42f, pincel(30f, INK, true)); y += H_TIT
+            fun yc(v: Double) = (y + H_CHUVA - v / 145.0 * H_CHUVA).toFloat()
+            c.drawLine(M, yc(0.0), L - M, yc(0.0), linha(GRID, 2f).apply { strokeCap = Paint.Cap.BUTT })
+            hs.forEachIndexed { i, h ->
+                val forte = h.chuva >= 50
+                if (h.chuva > 0) c.drawLine(xc(i), yc(0.0) - 11f, xc(i), max(yc(h.chuva.toDouble()) + 11f, yc(0.0) - 11.01f), linha(if (forte) RAIN else RAIN_L, 22f))
+                val topoBarra = if (h.chuva > 0) yc(h.chuva.toDouble()) else yc(0.0)
+                c.drawText("${h.chuva}%", xc(i), topoBarra - 10f, pincel(25f, if (forte) INK else INK2, forte, Paint.Align.CENTER))
+                if (h.mm >= 0.05) c.drawText(mmTxt(h.mm), xc(i), topoBarra - 40f, pincel(22f, RAIN, true, Paint.Align.CENTER))
+            }
+            y += H_CHUVA; horas(y); y += H_HORAS
+
+            // Rajadas de vento.
+            sep(y + 4f); c.drawText("Rajadas de vento (km/h)", M, y + 42f, pincel(30f, INK, true))
+            c.drawText("- - -  alerta a partir de 60", L - M, y + 42f, pincel(24f, WARN, alinhar = Paint.Align.RIGHT)); y += H_TIT
+            val gm = max(hs.maxOf { it.rajada }, 60.0) * 1.3
+            fun yv(v: Double) = (y + H_VENTO - v / gm * H_VENTO).toFloat()
+            c.drawLine(M, yv(0.0), L - M, yv(0.0), linha(GRID, 2f).apply { strokeCap = Paint.Cap.BUTT })
+            c.drawLine(M, yv(60.0), L - M, yv(60.0), Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = WARN; strokeWidth = 2f; style = Paint.Style.STROKE; pathEffect = DashPathEffect(floatArrayOf(12f, 9f), 0f)
+            })
+            hs.forEachIndexed { i, h ->
+                val g = h.rajada.roundToInt()
+                if (g > 0) c.drawLine(xc(i), yv(0.0) - 11f, xc(i), max(yv(g.toDouble()) + 11f, yv(0.0) - 11.01f), linha(if (g >= 60) WARN else WIND, 22f))
+                val ty = (if (g > 0) yv(g.toDouble()) else yv(0.0)) - 10f
+                val fundo = if (servico(h.t)) SERV else if (!h.dia) NIGHT else BG
+                c.drawText("$g", xc(i), ty, pincel(25f, fundo, g >= 60, Paint.Align.CENTER).apply { style = Paint.Style.STROKE; strokeWidth = 6f })
+                c.drawText("$g", xc(i), ty, pincel(25f, INK, g >= 60, Paint.Align.CENTER))
+            }
+            y += H_VENTO; horas(y); y += H_HORAS + 16
+        }
+
+        sep(y + 6f)
+        c.drawText("Atualizada às ${"%02d:%02d".format(dia.feita.hour, dia.feita.minute)} · Open-Meteo e avisos do IPMA (Viseu)",
+            M, y + 52f, pincel(26f, INK2))
+        return bmp
+    }
+
+    /** Topo comum: local, dia, máx./mín., chuva, nascer e pôr do sol. Devolve o y onde acaba. */
+    private fun topo(c: Canvas, dia: Dia): Float {
+        c.drawText(LOCAL, M, 66f, pincel(48f, INK, true))
+        c.drawText(Alertas.tituloDia(dia.d) + " · atualizada às ${"%02d:%02d".format(dia.feita.hour, dia.feita.minute)}",
+            M, 112f, pincel(29f, INK2))
+        val stats = listOf(
+            "Máx. / mín." to "${graus(dia.max)} / ${graus(dia.min)}",
+            "Chuva prevista" to "${mmTxt(dia.mm)} mm · ${dia.horas.filter { it.t.toLocalDate() == dia.d }.maxOfOrNull { it.chuva } ?: 0}%",
+            "Nascer do sol" to (dia.nascer?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "—"),
+            "Pôr do sol" to (dia.por?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "—"))
+        val cw = (L - 2 * M) / stats.size
+        stats.forEachIndexed { i, (k, v) ->
+            c.drawText(v, M + i * cw, 190f, pincel(42f, INK, true))
+            c.drawText(k, M + i * cw, 228f, pincel(25f, INK2))
+        }
+        c.drawLine(M, 250f, L - M, 250f, tracejado)
+        return H_TOPO.toFloat()
+    }
+
+    /** Cartão para a notificação (as notificações cortam imagens muito altas): o dia de 2 em 2 horas. */
+    fun desenharCartao(dia: Dia): Bitmap {
+        val als = alertas(dia)
+        val alt = H_TOPO + (if (als.isEmpty()) 0 else 52) + 250
+        val bmp = Bitmap.createBitmap(L, alt, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(BG)
+        var y = topo(c, dia)
+        if (als.isNotEmpty()) {
+            c.drawText("⚠️ " + als.first().first + if (als.size > 1) " (+${als.size - 1})" else "", M, y + 34f, pincel(30f, WARN, true))
+            y += 52f
+        }
+        val hs = dia.horas.filter { it.t.toLocalDate() == dia.d && it.t.hour % 2 == 0 }.ifEmpty { dia.horas }.take(COLS)
+        val w = (L - 2 * M) / COLS
+        val servico = { t: LocalDateTime -> dia.servicos.any { !t.isBefore(it.inicio.withMinute(0).minusHours(1)) && t.isBefore(it.fim) } }
+        hs.forEachIndexed { i, h ->
+            val x = M + w * i + w / 2
+            val r = RectF(M + w * i, y, M + w * (i + 1), y + 240f)
+            val fundo = if (servico(h.t)) SERV else if (!h.dia) NIGHT else BG
+            c.drawRect(r, cheio(fundo))
+            desenharIcone(c, x, y + 52f, tipo(h.codigo, h.dia), fundo, 3f)
+            val s = servico(h.t)
+            c.drawText(hora2(h.t), x, y + 120f, pincel(26f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
+            c.drawText(graus(h.temp), x, y + 166f, pincel(32f, INK, true, Paint.Align.CENTER))
+            c.drawText("${h.chuva}%", x, y + 210f, pincel(26f, if (h.chuva >= 50) RAIN else INK2, h.chuva >= 50, Paint.Align.CENTER))
         }
         return bmp
     }
@@ -345,51 +558,46 @@ object Previsao {
     fun ficheiro(ctx: Context, d: LocalDate) = File(File(ctx.filesDir, "previsao").apply { mkdirs() }, "$d.png")
 
     fun guardar(ctx: Context, d: LocalDate, bmp: Bitmap) {
-        FileOutputStream(ficheiro(ctx, d)).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        // Escalha: guarda só as de hoje em diante (depois do serviço a imagem já não aparece), para a app não pesar.
-        val limite = LocalDate.now()
-        File(ctx.filesDir, "previsao").listFiles()?.forEach { f ->
-            val dia = try { LocalDate.parse(f.nameWithoutExtension) } catch (e: Exception) { null }
-            if (dia != null && dia.isBefore(limite)) f.delete()
+        // Escreve primeiro numa cópia e só depois troca, para a app nunca ler uma imagem a meio.
+        val f = ficheiro(ctx, d)
+        val tmp = File(f.parentFile, "$d.tmp")
+        FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        tmp.renameTo(f)
+        // Controlo de Horas: guarda os últimos 60 dias. Escalha: só de hoje em diante, para a app não pesar.
+        val limite = if (COLEGAS) LocalDate.now() else LocalDate.now().minusDays(60)
+        File(ctx.filesDir, "previsao").listFiles()?.forEach { x ->
+            val dia = try { LocalDate.parse(x.nameWithoutExtension) } catch (e: Exception) { null }
+            if (dia != null && dia.isBefore(limite)) x.delete()
         }
     }
-
-    /** Fim do último serviço do dia (null = sem serviço). */
-    fun fimDoDia(ctx: Context, d: LocalDate): LocalDateTime? = servicos(ctx, d).maxOfOrNull { it.fim }
 
     fun lerImagem(ctx: Context, d: LocalDate): Bitmap? = ficheiro(ctx, d).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
 
     /* ---------- notificação ---------- */
 
-    /** Versão mais pequena para a notificação (as notificações não aceitam imagens muito grandes). */
-    private fun paraNotificacao(b: Bitmap): Bitmap {
-        val w = 720; val h = (b.height * w.toFloat() / b.width).roundToInt()
-        return Bitmap.createScaledBitmap(b, w, h, true).copy(Bitmap.Config.RGB_565, false)
-    }
-
-    fun notificar(ctx: Context, d: LocalDate, bs: List<Bloco>, bmp: Bitmap) {
+    fun notificar(ctx: Context, d: LocalDate, dia: Dia) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         Sons.criarCanal(ctx, TipoSom.ESCALA)
-        val prev = resumoTodos(bs)
+        val prev = resumoTexto(dia)
         val abrir = PendingIntent.getActivity(ctx, 0,
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE)
-        val juntar = juntarAoAlerta(ctx, d)
-        val (titulo, texto, id) = if (juntar) {
-            // Mesma notificação do alerta das 18h: turno + colegas + previsão.
-            val (t, corpo) = Alertas.texto(ctx, d) ?: ("Serviço de amanhã" to "")
-            Triple(t, if (corpo.isBlank()) prev else "$corpo\n$prev", d.toEpochDay().toInt())
+        val alerta = alertaParaJuntar(ctx, d)
+        val juntar = alerta != null
+        val (titulo, texto, id) = if (alerta != null) {
+            // Mesma notificação do alerta: serviço + colegas + previsão.
+            Triple(alerta.first, if (alerta.second.isBlank()) prev else "${alerta.second}\n$prev", d.toEpochDay().toInt())
         } else {
-            val quando = if (d == LocalDate.now()) "hoje" else "amanhã"
-            Triple("Tempo no teu serviço de $quando", bs.joinToString("\n") { "${it.s.nome} (${hh(it.s.inicio)}–${hh(it.s.fim, saida = true)}): ${resumo(it)}" },
-                d.toEpochDay().toInt() + ID_SEGUNDA)
+            Triple("Tempo · ${Alertas.tituloDia(d)}", prev, d.toEpochDay().toInt() + ID_SEGUNDA)
         }
         val b = NotificationCompat.Builder(ctx, Sons.canal(ctx, TipoSom.ESCALA))
             .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
             .setContentTitle(titulo)
-            .setContentText(prev)
-            .setStyle(NotificationCompat.BigPictureStyle().bigPicture(paraNotificacao(bmp)).setSummaryText(texto))
+            .setContentText(texto.lines().first())
+            .setStyle(NotificationCompat.BigPictureStyle().bigPicture(desenharCartao(dia).let {
+                Bitmap.createScaledBitmap(it, 720, (it.height * 720f / it.width).roundToInt(), true)
+            }).setSummaryText(texto))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(juntar)   // ao juntar ao alerta, não toca outra vez
             .setContentIntent(abrir)
@@ -399,24 +607,22 @@ object Previsao {
     }
 }
 
-/** Corre quando houver internet (Wi-Fi ou dados móveis): previsão em texto e imagem para as horas do serviço. */
+/** Corre quando houver internet (Wi-Fi ou dados móveis): vai buscar a previsão desse momento e faz a imagem do dia. */
 class PrevisaoWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val ctx = applicationContext
         val d = inputData.getString("dia")?.let { try { LocalDate.parse(it) } catch (e: Exception) { null } } ?: return@withContext Result.success()
-        val sv = Previsao.servicos(ctx, d)
-        // Folga, ou o serviço já acabou: já não interessa.
-        if (sv.isEmpty() || sv.maxOf { it.fim }.isBefore(LocalDateTime.now())) return@withContext Result.success()
+        // O dia (e o serviço) já acabou: já não interessa.
+        if (Previsao.fimJanela(ctx, d).isBefore(LocalDateTime.now())) return@withContext Result.success()
         try {
-            val blocos = Previsao.obter(ctx, d).filter { it.s.fim.isAfter(LocalDateTime.now()) }
-            if (blocos.isEmpty()) return@withContext Result.success()
-            val bmp = Previsao.desenhar(d, blocos)
-            Previsao.guardar(ctx, d, bmp)
-            if (inputData.getBoolean("notificar", true)) Previsao.notificar(ctx, d, blocos, bmp)
+            val dia = Previsao.obter(ctx, d)
+            if (dia.horas.isEmpty()) return@withContext Result.success()
+            Previsao.guardar(ctx, d, Previsao.desenhar(dia))
+            if (inputData.getBoolean("notificar", true)) Previsao.notificar(ctx, d, dia)
             Result.success()
         } catch (e: Exception) {
-            // Falhou (ex.: internet fraca): tenta outra vez daqui a pouco, enquanto o serviço não acabar.
-            if (sv.maxOf { it.fim }.isBefore(LocalDateTime.now())) Result.success() else Result.retry()
+            // Falhou (ex.: internet fraca): tenta outra vez daqui a pouco, enquanto o dia não acabar.
+            if (Previsao.fimJanela(ctx, d).isBefore(LocalDateTime.now())) Result.success() else Result.retry()
         }
     }
 }

@@ -961,10 +961,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "Ver o alerta deste dia": mostra o alerta e pede também a previsão do tempo (vem quando houver internet). */
     fun mostrarAlerta(d: LocalDate): Boolean {
-        val ok = Alertas.mostrar(getApplication(), d)
-        if (ok) Previsao.alertaMostrado(getApplication(), d)
-        Previsao.pedir(getApplication(), d)
-        return ok
+        return Alertas.mostrar(getApplication(), d)
     }
 
     /** Folga: o que a escala diz (DSO, DSC, DC, LF…); sem escala para esse dia, a sequência das folgas. */

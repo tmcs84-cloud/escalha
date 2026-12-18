@@ -2587,22 +2587,26 @@ private fun DialogoQuadrado(vm: AppViewModel, i: Int, fechar: () -> Unit) {
     )
 }
 
-/** Imagem da previsão do tempo desse dia (guardada quando chegou o alerta). Toca para ver maior. */
+/** Imagem da previsão do tempo do dia inteiro (igual às imagens das 6h e das 18h). Toca para ver maior. */
 @Composable
 private fun PrevisaoDoDia(d: LocalDate) {
     val ctx = LocalContext.current
-    // Só aparece até ao fim do serviço desse dia; depois desaparece.
-    val fim = remember(d) { pt.tiago.horas.Previsao.fimDoDia(ctx, d) }
-    if (fim == null || !fim.isAfter(java.time.LocalDateTime.now())) return
-    // Sem previsão (ou já com mais de 3 horas): pede uma nova, só para ver aqui (sem notificação).
+    // Aparece o dia todo (com ou sem serviço), até à meia-noite ou até ao fim do serviço, se for mais tarde.
+    val fim = remember(d) { pt.tiago.horas.Previsao.fimJanela(ctx, d) }
+    if (!fim.isAfter(java.time.LocalDateTime.now()) || d.isAfter(LocalDate.now().plusDays(15))) return
+    // Sem previsão, ou já com mais de 1 hora: pede uma nova, só para ver aqui (sem notificação).
+    // Enquanto o dia estiver aberto, volta a ver de 15 em 15 minutos, para estar sempre atualizada.
     LaunchedEffect(d) {
-        val f = pt.tiago.horas.Previsao.ficheiro(ctx, d)
-        if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3 * 3600 * 1000L)
-            pt.tiago.horas.Previsao.pedir(ctx, d, notificar = false)
+        while (true) {
+            val f = pt.tiago.horas.Previsao.ficheiro(ctx, d)
+            if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3600 * 1000L)
+                pt.tiago.horas.Previsao.pedir(ctx, d, notificar = false)
+            delay(15 * 60 * 1000L)
+        }
     }
     // Vai vendo se a previsão chegou (ex.: depois de carregar em "Ver o alerta deste dia").
     val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, d) {
-        repeat(80) {
+        while (true) {
             val b = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { pt.tiago.horas.Previsao.lerImagem(ctx, d)?.asImageBitmap() }
             if (b != null && value == null) value = b
             delay(3000)
@@ -2617,7 +2621,7 @@ private fun PrevisaoDoDia(d: LocalDate) {
     }
     val imagem = img ?: return
     var grande by remember(d) { mutableStateOf(false) }
-    Text("Previsão do tempo", fontWeight = FontWeight.Bold)
+    Text("Previsão do tempo (dia inteiro)", fontWeight = FontWeight.Bold)
     androidx.compose.foundation.Image(imagem, "Previsão do tempo",
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { grande = true },
         contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)

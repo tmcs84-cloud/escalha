@@ -25,7 +25,8 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * Alertas da escala: às 18h da véspera, diz o serviço do dia seguinte e com quem.
+ * Alertas da escala: todos os dias às 18h, o serviço do dia seguinte e com quem;
+ * e outra vez 1 hora antes de cada serviço. Cada alerta leva a previsão do tempo mais recente.
  * Os colegas juntam-se pelo número do turno (AT3 com PO3, AT2 com PO2, AT1 com PO1).
  * Cada alerta fica até ser apagado à mão.
  */
@@ -312,18 +313,26 @@ object Alertas {
 
     private fun criarCanal(ctx: Context) = Sons.criarCanal(ctx, TipoSom.ESCALA)
 
-    /** Mostra o alerta do dia d (o serviço de d). */
-    fun mostrar(ctx: Context, d: LocalDate): Boolean {
+    /**
+     * Mostra o alerta do dia d (o serviço de d). Sai todos os dias, mesmo sem serviço marcado.
+     * aviso: título do alerta de 1 hora antes do serviço (ex.: "⏰ Daqui a 1 hora: Turno 3 (AT3) às 16h").
+     */
+    fun mostrar(ctx: Context, d: LocalDate, aviso: String? = null): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
-        val (titulo, corpo) = texto(ctx, d) ?: return false
+        val (dia, linhas) = texto(ctx, d) ?: (tituloDia(d) to "Sem serviço marcado na app.")
+        val titulo = aviso ?: dia
+        val corpo = if (aviso != null) "$dia\n$linhas" else linhas
         criarCanal(ctx)
         val abrir = PendingIntent.getActivity(ctx, 0,
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE)
         val id = d.toEpochDay().toInt()
-        // O alerta do dia anterior já não interessa: sai (com a previsão desse dia).
-        Avisos.tirar(ctx, id - 1); Avisos.tirar(ctx, id - 1 + 500_000)
+        // O alerta do dia anterior já não interessa (se o serviço desse dia já acabou): sai, com a previsão desse dia.
+        val ontem = d.minusDays(1)
+        if (Previsao.fimDoDia(ctx, ontem)?.isAfter(LocalDateTime.now()) != true) { Avisos.tirar(ctx, id - 1); Avisos.tirar(ctx, id - 1 + 500_000) }
+        // A previsão só pedida antes (sem internet) deixa de interessar: vem uma nova, junta a este alerta.
+        Avisos.tirar(ctx, id + 500_000)
         val b = NotificationCompat.Builder(ctx, canal(ctx))
             .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
             .setContentTitle(titulo)
@@ -333,20 +342,19 @@ object Alertas {
             .setContentIntent(abrir)
         // Fica na barra e no ecrã bloqueado até carregar em "Entendi".
         val n = Avisos.fixa(b, ctx, id).build()
-        return try { NotificationManagerCompat.from(ctx).notify(id, n); true } catch (e: SecurityException) { false }
+        val ok = try { NotificationManagerCompat.from(ctx).notify(id, n); true } catch (e: SecurityException) { false }
+        if (ok) Previsao.alertaMostrado(ctx, d, titulo, corpo)
+        // Previsão do tempo pedida agora (a mais recente); vem quando houver internet (logo, se já houver).
+        Previsao.pedir(ctx, d)
+        return ok
     }
 
     /* ---------- agendamento ---------- */
 
-    /** Marca o próximo alerta para as 18h (hoje, se ainda não passou; senão amanhã). */
-    fun agendar(ctx: Context) {
+    const val ANTES = "pt.tiago.horas.ANTES_DO_SERVICO"
+
+    private fun alarme(ctx: Context, ms: Long, pi: PendingIntent) {
         val am = ctx.getSystemService(AlarmManager::class.java)
-        val agora = LocalDateTime.now()
-        var quando = agora.toLocalDate().atTime(LocalTime.of(HORA, 0))
-        if (!quando.isAfter(agora)) quando = quando.plusDays(1)
-        val ms = quando.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, AlertaReceiver::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         try {
             if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
@@ -354,17 +362,58 @@ object Alertas {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
         }
     }
+
+    /** Marca o alerta de 1 hora antes do próximo serviço (turno, gratificado ou tribunal). */
+    private fun agendarAntes(ctx: Context) {
+        val agora = LocalDateTime.now()
+        val hoje = agora.toLocalDate()
+        val prox = (0..2).flatMap { i -> val d = hoje.plusDays(i.toLong()); Previsao.servicos(ctx, d).map { d to it } }
+            .filter { it.second.inicio.minusHours(1).isAfter(agora) }
+            .minByOrNull { it.second.inicio }
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val base = Intent(ctx, AlertaReceiver::class.java).setAction(ANTES)
+        if (prox == null) {
+            PendingIntent.getBroadcast(ctx, 2, base, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it) }
+            return
+        }
+        val (d, s) = prox
+        val pi = PendingIntent.getBroadcast(ctx, 2,
+            base.putExtra("dia", d.toString()).putExtra("inicio", s.inicio.toString()).putExtra("nome", s.nome),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        alarme(ctx, s.inicio.minusHours(1).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
+    }
+
+    /** Marca o próximo alerta das 18h (hoje, se ainda não passou; senão amanhã) e o de 1 hora antes do próximo serviço. */
+    fun agendar(ctx: Context) {
+        agendarAntes(ctx)
+        val agora = LocalDateTime.now()
+        var quando = agora.toLocalDate().atTime(LocalTime.of(HORA, 0))
+        if (!quando.isAfter(agora)) quando = quando.plusDays(1)
+        val ms = quando.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val pi = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, AlertaReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        alarme(ctx, ms, pi)
+    }
 }
 
-/** Às 18h: mostra o serviço de amanhã, pede a previsão do tempo e marca o alerta do dia seguinte. Também volta a marcar depois de reiniciar o telemóvel. */
+/**
+ * Às 18h: mostra o serviço de amanhã (todos os dias) com a previsão do tempo.
+ * 1 hora antes de cada serviço: mostra outra vez o serviço, com a previsão desse momento.
+ * Depois marca os alertas seguintes. Também volta a marcar depois de reiniciar o telemóvel.
+ */
 class AlertaReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) {
-            val amanha = LocalDate.now().plusDays(1)
-            // O alerta do turno sai sempre, mesmo sem internet.
-            if (Alertas.mostrar(ctx, amanha)) Previsao.alertaMostrado(ctx, amanha)
-            // A previsão do tempo vem quando houver internet (logo, se já houver).
-            Previsao.pedir(ctx, amanha)
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {}
+            Alertas.ANTES -> {
+                val d = intent.getStringExtra("dia")?.let { dataOuNull(it) }
+                val ini = try { LocalDateTime.parse(intent.getStringExtra("inicio")) } catch (e: Exception) { null }
+                // Só se o serviço ainda existir à mesma hora (pode ter mudado entretanto).
+                val s = if (d != null && ini != null) Previsao.servicos(ctx, d).firstOrNull { it.inicio == ini } else null
+                if (d != null && s != null) Alertas.mostrar(ctx, d, "⏰ Daqui a 1 hora: ${s.nome} às ${Previsao.hh(s.inicio)}")
+            }
+            // O alerta sai sempre, mesmo sem internet; a previsão vem quando houver internet.
+            else -> Alertas.mostrar(ctx, LocalDate.now().plusDays(1))
         }
         Alertas.agendar(ctx)
     }
