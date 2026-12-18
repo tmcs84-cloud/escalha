@@ -472,7 +472,7 @@ object Previsao {
             c.drawLine(M, yc(0.0), L - M, yc(0.0), linha(GRID, 2f).apply { strokeCap = Paint.Cap.BUTT })
             hs.forEachIndexed { i, h ->
                 val forte = h.chuva >= 50
-                if (h.chuva > 0) c.drawLine(xc(i), yc(0.0) - 11f, xc(i), max(yc(h.chuva.toDouble()) + 11f, yc(0.0) - 11.01f), linha(if (forte) RAIN else RAIN_L, 22f))
+                if (h.chuva > 0) c.drawLine(xc(i), yc(0.0) - 11f, xc(i), kotlin.math.min(yc(h.chuva.toDouble()) + 11f, yc(0.0) - 11.01f), linha(if (forte) RAIN else RAIN_L, 22f))
                 val topoBarra = if (h.chuva > 0) yc(h.chuva.toDouble()) else yc(0.0)
                 c.drawText("${h.chuva}%", xc(i), topoBarra - 10f, pincel(25f, if (forte) INK else INK2, forte, Paint.Align.CENTER))
                 if (h.mm >= 0.05) c.drawText(mmTxt(h.mm), xc(i), topoBarra - 40f, pincel(22f, RAIN, true, Paint.Align.CENTER))
@@ -490,7 +490,7 @@ object Previsao {
             })
             hs.forEachIndexed { i, h ->
                 val g = h.rajada.roundToInt()
-                if (g > 0) c.drawLine(xc(i), yv(0.0) - 11f, xc(i), max(yv(g.toDouble()) + 11f, yv(0.0) - 11.01f), linha(if (g >= 60) WARN else WIND, 22f))
+                if (g > 0) c.drawLine(xc(i), yv(0.0) - 11f, xc(i), kotlin.math.min(yv(g.toDouble()) + 11f, yv(0.0) - 11.01f), linha(if (g >= 60) WARN else WIND, 22f))
                 val ty = (if (g > 0) yv(g.toDouble()) else yv(0.0)) - 10f
                 val fundo = if (servico(h.t)) SERV else if (!h.dia) NIGHT else BG
                 c.drawText("$g", xc(i), ty, pincel(25f, fundo, g >= 60, Paint.Align.CENTER).apply { style = Paint.Style.STROKE; strokeWidth = 6f })
@@ -512,7 +512,7 @@ object Previsao {
             M, 112f, pincel(29f, INK2))
         val stats = listOf(
             "Máx. / mín." to "${graus(dia.max)} / ${graus(dia.min)}",
-            "Chuva prevista" to "${mmTxt(dia.mm)} mm · ${dia.horas.filter { it.t.toLocalDate() == dia.d }.maxOfOrNull { it.chuva } ?: 0}%",
+            "Chuva · até ${dia.horas.filter { it.t.toLocalDate() == dia.d }.maxOfOrNull { it.chuva } ?: 0}%" to "${mmTxt(dia.mm)} mm",
             "Nascer do sol" to (dia.nascer?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "—"),
             "Pôr do sol" to (dia.por?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "—"))
         val cw = (L - 2 * M) / stats.size
