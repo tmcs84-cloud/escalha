@@ -479,8 +479,23 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                 VistaAno(vm) { m -> vm.mes = m; vista = 0 }
                 return@Column
             }
+            var arrastoMes by remember { mutableStateOf(0f) }
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                Modifier.fillMaxSize()
+                    .then(if (vista == 0) Modifier.pointerInput(mes) {
+                        // Vista do mês: deslizar o dedo para a esquerda = mês seguinte; para a direita = mês anterior.
+                        detectHorizontalDragGestures(
+                            onDragStart = { arrastoMes = 0f },
+                            onDragEnd = {
+                                if (arrastoMes <= -120f) vm.mes = mes.plusMonths(1)
+                                else if (arrastoMes >= 120f) vm.mes = mes.minusMonths(1)
+                                arrastoMes = 0f
+                            },
+                            onDragCancel = { arrastoMes = 0f }
+                        ) { ch, dx -> ch.consume(); arrastoMes += dx }
+                    } else Modifier)
+                    .graphicsLayer { translationX = arrastoMes * 0.3f }
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (vista == 0) 8.dp else 12.dp)
             ) {
                 // mês
