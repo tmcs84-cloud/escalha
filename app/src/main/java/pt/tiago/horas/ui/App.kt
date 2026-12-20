@@ -197,7 +197,27 @@ private fun PrimeiraVez(vm: AppViewModel) {
     val ctxPv = LocalContext.current
     val prefsPv = remember { ctxPv.getSharedPreferences("config", android.content.Context.MODE_PRIVATE) }
     // 3.º passo: autorização do Google Calendar (para as notas), pedida logo a seguir, uma vez.
-    fun depois() = if (!Calendario.temPermissao(ctxPv) && !prefsPv.getBoolean("pediuCalendario", false)) 3 else 0
+    fun depoisCal() = if (!Calendario.temPermissao(ctxPv) && !prefsPv.getBoolean("pediuCalendario", false)) 3 else 0
+    // Escalha: antes do calendário, propõe guardar a cópia no Google Drive (uma vez).
+    fun depois() = if (COLEGAS && vm.ficheiroCopia.isBlank() && !prefsPv.getBoolean("pediuCopia", false)) 4 else depoisCal()
+    val criarCopia = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { vm.definirFicheiroCopia(it) }
+        passo = depoisCal()
+    }
+    val reporCopia = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.reporCopiaFicheiro(it) { prefsPv.edit().putBoolean("pediuCopia", true).apply(); passo = when { !vm.temNumero() -> 1; !vm.temFolgas() -> 2; else -> depoisCal() } } }
+    }
+    if (passo == 4) AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Guardar cópia no Google Drive") },
+        text = { Text("Escolhe o Google Drive e guarda o ficheiro \"Escalha-copia\". A app atualiza-o sozinha sempre que mudas alguma coisa " +
+                "(sem internet, atualiza quando a internet voltar). Se reinstalares a app, escolhes esse ficheiro e volta tudo.") },
+        confirmButton = { TextButton(onClick = {
+            prefsPv.edit().putBoolean("pediuCopia", true).apply()
+            criarCopia.launch("Escalha-copia.json")
+        }) { Text("Escolher onde guardar") } },
+        dismissButton = { TextButton(onClick = { prefsPv.edit().putBoolean("pediuCopia", true).apply(); passo = depoisCal() }) { Text("Agora não") } }
+    )
     val pedirCal = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) { vm.recarregarNotasCal() }
@@ -232,7 +252,9 @@ private fun PrimeiraVez(vm: AppViewModel) {
                     vm.mudarNumeroEscala(num)
                     passo = if (!vm.temFolgas()) 2 else depois()
                 }) { Text("OK") }
-            }
+            },
+            dismissButton = if (COLEGAS) { { TextButton(onClick = { reporCopia.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }) {
+                Text("Já tinha: repor cópia do Drive") } } } else null
         )
     }
     if (passo == 2) SemanaSegunda {
@@ -380,6 +402,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                     IconButton(onClick = { vm.aPesquisar = true }) { Icon(Icons.Filled.Search, "Pesquisar nas notas") }
                     if (!COLEGAS) IconButton(onClick = { vm.carregar() }) { Icon(Icons.Filled.Refresh, "Atualizar") }
                     var recuperar by remember { mutableStateOf(false) }
+                    var copiaDrive by remember { mutableStateOf(false) }
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Mais") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         vm.escalaDesfazivel?.let { mesD ->
@@ -409,6 +432,9 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                         DropdownMenuItem(text = { Text("O meu número na escala (${vm.numeroEscala.ifBlank { "—" }})") },
                             leadingIcon = { Icon(Icons.Filled.Badge, null) },
                             onClick = { menu = false; mudarNumero = true })
+                        if (COLEGAS) DropdownMenuItem(text = { Text("Cópia no Google Drive") },
+                            leadingIcon = { Icon(Icons.Filled.CloudDownload, null) },
+                            onClick = { menu = false; copiaDrive = true })
                         if (!COLEGAS) DropdownMenuItem(text = { Text("Valor por hora (${euros(vm.valorHora)})") },
                             leadingIcon = { Icon(Icons.Filled.Euro, null) },
                             onClick = { menu = false; mudarValor = true })
@@ -422,6 +448,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                             leadingIcon = { Icon(Icons.Filled.CloudDownload, null) },
                             onClick = { menu = false; recuperar = true })
                     }
+                    if (copiaDrive) DialogoCopiaDrive(vm) { copiaDrive = false }
                     if (recuperar) AlertDialog(
                         onDismissRequest = { recuperar = false },
                         title = { Text("Recuperar do Google Drive?") },
@@ -2928,4 +2955,45 @@ private fun SemanaSegunda(conteudo: @Composable () -> Unit) {
         android.content.res.Configuration(base).apply { setLocale(java.util.Locale("pt", "PT")) }
     }
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides pt) { conteudo() }
+}
+
+
+/** Escalha: onde fica a cópia no Google Drive, guardar já, escolher outro ficheiro ou repor. */
+@Composable
+private fun DialogoCopiaDrive(vm: AppViewModel, fechar: () -> Unit) {
+    val criar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { vm.definirFicheiroCopia(it) }; fechar()
+    }
+    var confirmarRepor by remember { mutableStateOf(false) }
+    val repor = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { vm.reporCopiaFicheiro(it) }; fechar()
+    }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = { Text("Cópia no Google Drive") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(when {
+                    vm.ficheiroCopia.isBlank() -> "Ainda não tens cópia. Escolhe o Google Drive e guarda o ficheiro \"Escalha-copia\"."
+                    vm.copiaPendente -> "Há mudanças à espera de internet. Vão para o Drive sozinhas quando a internet voltar."
+                    vm.copiaQuando > 0 -> "Cópia em dia. Última vez: " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "PT")).format(java.util.Date(vm.copiaQuando)) + "."
+                    else -> "Ficheiro escolhido."
+                })
+                Text("Se reinstalares a app, carrega em \"Repor cópia\" e escolhe esse ficheiro: volta tudo (escala, folgas, férias, trocas, gratificados e tarefas).",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { criar.launch("Escalha-copia.json") }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (vm.ficheiroCopia.isBlank()) "Escolher onde guardar" else "Guardar noutro ficheiro")
+                }
+                OutlinedButton(onClick = { confirmarRepor = true }, modifier = Modifier.fillMaxWidth()) { Text("Repor cópia") }
+            }
+        },
+        confirmButton = { TextButton(onClick = fechar) { Text("Fechar") } }
+    )
+    if (confirmarRepor) AlertDialog(
+        onDismissRequest = { confirmarRepor = false },
+        title = { Text("Repor a cópia?") },
+        text = { Text("O que está agora no telemóvel é substituído pelo que está no ficheiro.") },
+        confirmButton = { TextButton(onClick = { confirmarRepor = false; repor.launch(arrayOf("*/*")) }) { Text("Escolher ficheiro", color = CorPorPagar) } },
+        dismissButton = { TextButton(onClick = { confirmarRepor = false }) { Text("Cancelar") } }
+    )
 }

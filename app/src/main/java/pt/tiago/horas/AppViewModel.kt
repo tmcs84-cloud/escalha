@@ -311,7 +311,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val avisoRede = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {
             // Voltou a internet: envia o que ficou à espera e atualiza.
-            viewModelScope.launch { if (fila.isNotEmpty() || semRede) carregar() }
+            viewModelScope.launch {
+                if (COLEGAS) { if (copiaPendente) escreverCopiaFicheiro() }
+                else if (fila.isNotEmpty() || semRede) carregar()
+            }
         }
     }
 
@@ -366,8 +369,91 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val novaInstalacao get() = prefs.getLong("instalacaoRestaurada", -1L) != instalacao
 
+    /* ---------- Escalha: cópia num ficheiro do Google Drive (escolhido pela pessoa) ---------- */
+
+    /** Ficheiro no Google Drive onde a Escalha guarda a cópia (vazio = ainda não escolhido). */
+    var ficheiroCopia by mutableStateOf(prefs.getString("copiaUri", "") ?: "")
+        private set
+    /** Há mudanças que ainda não chegaram ao ficheiro (sem internet ou erro). */
+    var copiaPendente by mutableStateOf(prefs.getBoolean("copiaPendente", false))
+        private set
+    var copiaQuando by mutableStateOf(prefs.getLong("copiaQuando", 0L))
+        private set
+
+    init {
+        // Escalha: se ficou alguma mudança por guardar no Drive, tenta agora.
+        if (COLEGAS && copiaPendente) viewModelScope.launch { escreverCopiaFicheiro() }
+    }
+
+    private fun marcarPendente(p: Boolean) {
+        copiaPendente = p
+        prefs.edit().putBoolean("copiaPendente", p).apply()
+    }
+
+    private suspend fun escreverCopiaFicheiro(): Boolean {
+        val u = ficheiroCopia.takeIf { it.isNotBlank() }?.let { Uri.parse(it) } ?: return false
+        val dados = JSONObject()
+        CHAVES_GNR.forEach { k -> prefs.getString(k, null)?.let { dados.put(k, it) } }
+        val txt = JSONObject().put("app", "escalha").put("quando", System.currentTimeMillis()).put("dados", dados).toString()
+        return try {
+            withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openOutputStream(u, "wt")!!.use { it.write(txt.toByteArray()) }
+            }
+            marcarPendente(false)
+            copiaQuando = System.currentTimeMillis()
+            prefs.edit().putLong("copiaQuando", copiaQuando).apply()
+            true
+        } catch (_: SecurityException) {
+            // App reinstalada: perdeu a autorização para esse ficheiro; é preciso escolhê-lo outra vez.
+            ficheiroCopia = ""
+            prefs.edit().remove("copiaUri").apply()
+            marcarPendente(true)
+            false
+        } catch (_: Exception) {
+            marcarPendente(true)
+            false
+        }
+    }
+
+    /** Escolheu (ou criou) o ficheiro da cópia no Google Drive: guarda logo tudo lá. */
+    fun definirFicheiroCopia(uri: Uri) {
+        val cr = getApplication<Application>().contentResolver
+        try { cr.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: Exception) {}
+        ficheiroCopia = uri.toString()
+        prefs.edit().putString("copiaUri", ficheiroCopia).apply()
+        viewModelScope.launch {
+            aviso = if (escreverCopiaFicheiro()) "Cópia guardada no Google Drive. A partir de agora atualiza-se sozinha."
+            else "Ficou escolhido o ficheiro. A cópia vai para o Google Drive quando houver internet."
+        }
+    }
+
+    /** App reinstalada: repõe tudo a partir do ficheiro da cópia no Google Drive. */
+    fun reporCopiaFicheiro(uri: Uri, depois: () -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                val txt = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                }
+                val dados = JSONObject(txt).optJSONObject("dados") ?: throw Exception("Este ficheiro não é uma cópia da Escalha.")
+                restaurarGnr(dados, forcar = true)
+                aviso = "Tudo reposto a partir da cópia do Google Drive."
+                definirFicheiroCopia(uri)
+                depois()
+            } catch (e: Exception) {
+                erro = "Não consegui ler a cópia: ${e.message ?: "sem internet?"}"
+            }
+        }
+    }
+
     /** Envia para a folha (uns segundos depois da última mudança) os dados da GNR do telemóvel. */
     private fun copiaGnr() {
+        if (COLEGAS) {
+            if (aRestaurar) return
+            marcarPendente(true)
+            copiaJob?.cancel()
+            copiaJob = viewModelScope.launch { delay(3000); escreverCopiaFicheiro() }
+            return
+        }
         if (!configurado || aRestaurar) return
         copiaJob?.cancel()
         copiaJob = viewModelScope.launch {
