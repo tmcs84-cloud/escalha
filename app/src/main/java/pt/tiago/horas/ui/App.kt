@@ -1723,6 +1723,18 @@ private fun DialogoFerias(vm: AppViewModel, fechar: () -> Unit) {
                 CampoData(de) { de = it; if (ate.isBefore(it)) ate = it }
                 Text("Último dia", style = MaterialTheme.typography.labelLarge)
                 CampoData(ate) { ate = it }
+                // Carnaval: ver se está ligado e ligar/desligar aqui mesmo.
+                val dataCarn = Feriados.pascoa(de.year).minusDays(47)
+                Row(Modifier.fillMaxWidth().clickable { vm.mudarCarnaval(!Feriados.carnaval) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Carnaval como feriado", fontWeight = FontWeight.SemiBold)
+                        Text((if (Feriados.carnaval) "Ligado" else "Desligado") + " · Carnaval de ${de.year}: ${dataCurta(dataCarn)}" +
+                            (if (Feriados.carnaval) " (não conta como férias)" else " (conta como férias)"),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(Feriados.carnaval, { vm.mudarCarnaval(it) })
+                }
                 if (marcar && !ate.isBefore(de)) {
                     val n = Feriados.diasFerias(de, ate)
                     val fer = Feriados.nacionaisEmSemana(de, ate)

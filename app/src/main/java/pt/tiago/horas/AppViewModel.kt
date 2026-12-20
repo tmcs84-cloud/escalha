@@ -30,14 +30,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init { lerFeriados() }
     private fun lerFeriados() {
         Feriados.concelho = prefs.getString("feriadoConcelho", "Lamego") ?: "Lamego"
-        Feriados.carnaval = prefs.getBoolean("feriadoCarnaval", false)
+        // Guardado como texto ("true"/"false") para ir na cópia do Drive; versões antigas guardavam como sim/não.
+        Feriados.carnaval = when (val c = prefs.all["feriadoCarnaval"]) { is Boolean -> c; is String -> c == "true"; else -> false }
         Feriados.outroDia = prefs.getString("feriadoOutro", null)?.let { try { java.time.MonthDay.parse(it) } catch (_: Exception) { null } }
     }
     fun mudarFeriados(concelho: String, carnaval: Boolean, outro: java.time.MonthDay?) {
-        prefs.edit().putString("feriadoConcelho", concelho).putBoolean("feriadoCarnaval", carnaval)
+        prefs.edit().putString("feriadoConcelho", concelho).putString("feriadoCarnaval", carnaval.toString())
             .putString("feriadoOutro", outro?.toString()).apply()
         lerFeriados()
         aviso = "Feriados atualizados."
+    }
+
+    /** Liga ou desliga o Carnaval como feriado (não conta como dia de férias quando está ligado). */
+    fun mudarCarnaval(ligado: Boolean) {
+        prefs.edit().putString("feriadoCarnaval", ligado.toString()).apply()
+        lerFeriados()
     }
 
     var url by mutableStateOf(prefs.getString("url", "") ?: "")
@@ -393,7 +400,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun escreverCopiaFicheiro(): Boolean {
         val u = ficheiroCopia.takeIf { it.isNotBlank() }?.let { Uri.parse(it) } ?: return false
         val dados = JSONObject()
-        CHAVES_GNR.forEach { k -> prefs.getString(k, null)?.let { dados.put(k, it) } }
+        CHAVES_GNR.forEach { k -> prefs.all[k]?.let { dados.put(k, it.toString()) } }
         val txt = JSONObject().put("app", "escalha").put("quando", System.currentTimeMillis()).put("dados", dados).toString()
         return try {
             withContext(Dispatchers.IO) {
@@ -460,7 +467,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             delay(4000)
             if (novaInstalacao) return@launch
             val dados = JSONObject()
-            CHAVES_GNR.forEach { k -> prefs.getString(k, null)?.let { dados.put(k, it) } }
+            CHAVES_GNR.forEach { k -> prefs.all[k]?.let { dados.put(k, it.toString()) } }
             if (dados.length() == 0) return@launch
             try { enviar("guardarLocal", JSONObject().put("dados", dados)) } catch (_: Exception) { /* script antigo */ }
         }
@@ -481,7 +488,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var algum = false
         for (k in CHAVES_GNR) {
             val doServidor = local.optString(k)
-            val aqui = prefs.getString(k, null)
+            val aqui = prefs.all[k]?.toString()
             if (vazio(doServidor)) continue
             if (k == Tarefas.CHAVE && primeira && !forcar) {
                 // App reinstalada: junta as tarefas da folha às que já estiverem no telemóvel (nenhuma se perde).
