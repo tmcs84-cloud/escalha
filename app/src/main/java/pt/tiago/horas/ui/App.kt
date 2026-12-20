@@ -235,7 +235,7 @@ private fun PrimeiraVez(vm: AppViewModel) {
             }
         )
     }
-    if (passo == 2) {
+    if (passo == 2) SemanaSegunda {
         // Qualquer segunda-feira serve, antes ou depois de hoje: a sequência repete-se de 5 em 5 semanas.
         val st = rememberDatePickerState(
             selectableDates = object : SelectableDates {
@@ -1222,7 +1222,7 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
                 }
             }
             CartaoGnr(vm, d)
-            PrevisaoDoDia(vm, d)
+            if (!COLEGAS) PrevisaoDoDia(vm, d)
 
             if (!COLEGAS) Quadro("Muros", "horas pagas", Icons.Filled.Construction, Petroleo, apagar = {
                 if (inicial.row > 0) vm.apagarHoras(inicial.data, notas.trim())
@@ -1481,7 +1481,7 @@ private fun CampoData(d: LocalDate, mudar: (LocalDate) -> Unit) {
         Icon(Icons.Filled.CalendarMonth, null); Spacer(Modifier.width(8.dp))
         Text(dataLonga(d), fontSize = 16.sp)
     }
-    if (aberto) {
+    if (aberto) SemanaSegunda {
         val st = rememberDatePickerState(initialSelectedDateMillis = paraMillis(d))
         DatePickerDialog(
             onDismissRequest = { aberto = false },
@@ -1634,7 +1634,7 @@ private fun DialogoEscala(vm: AppViewModel, escala: Escala) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DialogoFolgas(vm: AppViewModel, fechar: () -> Unit) {
+private fun DialogoFolgas(vm: AppViewModel, fechar: () -> Unit) = SemanaSegunda {
     val ultima = vm.segundasFolga.maxOrNull() ?: Folgas.PADRAO
     // Começa o calendário na próxima segunda-feira.
     val sugestao = remember {
@@ -1696,6 +1696,19 @@ private fun DialogoFerias(vm: AppViewModel, fechar: () -> Unit) {
                 CampoData(de) { de = it; if (ate.isBefore(it)) ate = it }
                 Text("Último dia", style = MaterialTheme.typography.labelLarge)
                 CampoData(ate) { ate = it }
+                if (marcar && !ate.isBefore(de)) {
+                    val n = Feriados.diasFerias(de, ate)
+                    val fer = Feriados.nacionaisEmSemana(de, ate)
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(CorFerias).padding(10.dp)) {
+                        Text("Contam $n ${if (n == 1) "dia" else "dias"} de férias", color = CorFeriasTexto,
+                            fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text("Fins de semana, feriados nacionais e o feriado municipal não contam.", color = CorFeriasTexto,
+                            style = MaterialTheme.typography.bodySmall)
+                        fer.forEach { (d, nome) ->
+                            Text("• ${dataCurta(d)} – $nome (não conta)", color = CorFeriasTexto, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
                 Text(if (marcar) "Ficam marcadas no calendário, sem horas nem dinheiro."
                     else "Esses dias voltam ao que a escala dizia (ou ficam sem turno).",
                     style = MaterialTheme.typography.bodySmall)
@@ -1703,10 +1716,16 @@ private fun DialogoFerias(vm: AppViewModel, fechar: () -> Unit) {
                 if (periodos.isNotEmpty()) {
                     HorizontalDivider()
                     Text("Férias marcadas", style = MaterialTheme.typography.labelLarge)
+                    periodos.groupBy { it.first.year }.toSortedMap().forEach { (ano, ps) ->
+                        val tot = ps.sumOf { (a, b) -> Feriados.diasFerias(a, b) }
+                        Text("Total em $ano: $tot ${if (tot == 1) "dia" else "dias"} de férias", fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
                     periodos.forEach { (a, b) ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(CorFerias).padding(start = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (a == b) dataCurta(a) else "${dataCurta(a)} a ${dataCurta(b)}",
+                            val nd = Feriados.diasFerias(a, b)
+                            Text((if (a == b) dataCurta(a) else "${dataCurta(a)} a ${dataCurta(b)}") + "  ($nd ${if (nd == 1) "dia" else "dias"})",
                                 Modifier.weight(1f), color = CorFeriasTexto, fontWeight = FontWeight.SemiBold)
                             IconButton(onClick = { paraApagar = a to b }) { Icon(Icons.Filled.Delete, "Apagar estas férias", tint = CorPorPagar) }
                         }
@@ -2898,4 +2917,15 @@ private fun DialogoHorarioTurno(vm: AppViewModel, cod: String, fechar: () -> Uni
             }
         }
     )
+}
+
+
+/** Calendários de escolher datas com a semana de segunda a domingo (como em Portugal), seja qual for a língua do telemóvel. */
+@Composable
+private fun SemanaSegunda(conteudo: @Composable () -> Unit) {
+    val base = androidx.compose.ui.platform.LocalConfiguration.current
+    val pt = remember(base) {
+        android.content.res.Configuration(base).apply { setLocale(java.util.Locale("pt", "PT")) }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides pt) { conteudo() }
 }

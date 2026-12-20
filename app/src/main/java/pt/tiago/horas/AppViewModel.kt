@@ -21,6 +21,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("config", Context.MODE_PRIVATE)
 
+    /** Dia em que esta app foi instalada (muda quando é desinstalada e instalada de novo). */
+    private val instalacao: Long = try {
+        app.packageManager.getPackageInfo(app.packageName, 0).firstInstallTime
+    } catch (_: Exception) { 0L }
+
     /* ---------- feriados ---------- */
     init { lerFeriados() }
     private fun lerFeriados() {
@@ -157,9 +162,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Envia uma alteração para a folha. Sem internet, guarda-a no telemóvel e mostra-a logo no ecrã.
      * Devolve true se foi para a folha, false se ficou à espera.
      */
+    /** Sobe a cada alteração enviada: um "tudo" pedido antes dela já vem desatualizado e não é aplicado. */
+    private var mudancas = 0
+
     private suspend fun enviar(acao: String, p: JSONObject): Boolean {
         // Versão dos colegas: não há folha, tudo fica só no telemóvel.
         if (COLEGAS) return true
+        mudancas++
         // Primeiro vai o que estava à espera, para manter a ordem.
         if (fila.isNotEmpty()) sincronizarFila()
         if (fila.isEmpty()) {
@@ -262,15 +271,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             java.io.File(ctx.filesDir, "anexos").listFiles()?.forEach { f ->
                 if (f.isFile && f.absolutePath !in emEspera && f.lastModified() < limite) try { f.delete() } catch (_: Exception) {}
             }
-            // Escalha leve: imagens da previsão de dias que já passaram e fotos tiradas para ler (já lidas).
-            val hoje = java.time.LocalDate.now()
-            java.io.File(ctx.filesDir, "previsao").listFiles()?.forEach { f ->
-                val dia = try { java.time.LocalDate.parse(f.nameWithoutExtension) } catch (_: Exception) { null }
-                if (dia == null || dia.isBefore(hoje)) try { f.delete() } catch (_: Exception) {}
-            }
-            java.io.File(ctx.cacheDir, "fotos").listFiles()?.forEach { f ->
-                if (f.isFile && f.lastModified() < limite) try { f.delete() } catch (_: Exception) {}
-            }
         }
     }
 
@@ -359,12 +359,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var aRestaurar = false
     private var copiaJob: kotlinx.coroutines.Job? = null
 
+
+    /**
+     * App acabada de instalar (ou reinstalada, ou com dados copiados de outro telemóvel):
+     * enquanto não for buscar a cópia à folha, não envia nada, para não estragar a cópia boa do Drive.
+     */
+    private val novaInstalacao get() = prefs.getLong("instalacaoRestaurada", -1L) != instalacao
+
     /** Envia para a folha (uns segundos depois da última mudança) os dados da GNR do telemóvel. */
     private fun copiaGnr() {
         if (!configurado || aRestaurar) return
         copiaJob?.cancel()
         copiaJob = viewModelScope.launch {
             delay(4000)
+            if (novaInstalacao) return@launch
             val dados = JSONObject()
             CHAVES_GNR.forEach { k -> prefs.getString(k, null)?.let { dados.put(k, it) } }
             if (dados.length() == 0) return@launch
@@ -381,16 +389,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun vazio(v: String?) = v.isNullOrBlank() || v == "{}" || v == "[]"
 
     /** App nova (ou reinstalada): vai buscar à folha os dados da GNR que o telemóvel não tem. */
-    private fun restaurarGnr(local: JSONObject?, forcar: Boolean = false): Boolean {
+    private fun restaurarGnr(local: JSONObject?, forcar: Boolean = false, primeira: Boolean = false): Boolean {
         if (local == null) return false
         val ed = prefs.edit()
         var algum = false
         for (k in CHAVES_GNR) {
             val doServidor = local.optString(k)
             val aqui = prefs.getString(k, null)
-            // As tarefas só vêm da folha quando o telemóvel nunca as teve (se apagares todas, não voltam).
+            if (vazio(doServidor)) continue
+            if (k == Tarefas.CHAVE && primeira && !forcar) {
+                // App reinstalada: junta as tarefas da folha às que já estiverem no telemóvel (nenhuma se perde).
+                val doTel = Tarefas.ler(aqui)
+                val juntas = Tarefas.ler(doServidor).filter { s -> doTel.none { it.id == s.id } } + doTel
+                val novo = JSONArray(juntas.map { it.json() }).toString()
+                if (novo != aqui) { ed.putString(k, novo); algum = true }
+                continue
+            }
+            // Fora disso, as tarefas só vêm da folha quando o telemóvel nunca as teve (se apagares todas, não voltam).
             val podeRepor = forcar || (if (k == Tarefas.CHAVE) !prefs.contains(k) else vazio(aqui) || (k == "numeroEscala" && !prefs.contains(k)))
-            if (!vazio(doServidor) && podeRepor) {
+            if (podeRepor) {
                 ed.putString(k, doServidor); algum = true
             }
         }
@@ -460,7 +477,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         anexos = (0 until ax.length()).map { Anexo.from(ax.getJSONObject(it)) } + porEnviar.filter { p -> fila.any { it.optJSONObject("p")?.optString("caminho") == p.caminho } }
         valorHora = r.optDouble("valorHora", valorHora)
         urlFolha = r.optString("folha", urlFolha)
-        if (guardarCopia && r.has("local")) restaurarGnr(r.optJSONObject("local"))
+        if (guardarCopia && (r.has("local") || r.has("dias"))) {
+            val primeira = novaInstalacao
+            restaurarGnr(r.optJSONObject("local"), primeira = primeira)
+            if (primeira) {
+                // Já foi buscar a cópia: a partir de agora o telemóvel volta a mandar as mudanças para a folha.
+                prefs.edit().putLong("instalacaoRestaurada", instalacao).commit()
+                copiaGnr()
+            }
+        }
         prefs.edit().putFloat("valorHora", valorHora.toFloat()).putString("folha", urlFolha).apply()
     }
 
@@ -573,7 +598,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 if (fila.isNotEmpty()) sincronizarFila()
                 if (fila.isEmpty()) {
-                    aplicar(api().call("tudo"))
+                    val antes = mudancas
+                    val r = api().call("tudo")
+                    // Se entretanto se guardou alguma coisa (ex.: "Sim" ou "Não" da notificação), estes dados já estão velhos.
+                    if (antes == mudancas) aplicar(r)
                     // Por cima dos dados da folha, volta a pôr o que ainda está à espera.
                     semRede = false
                 }
@@ -1230,6 +1258,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val novo = Dia(data = d.toString(), me = e, ms = s, valorHora = valorHora, notas = notas)
         definirHorasPrevisto(d, "", "")
         guardar(novo, fechar = true)
+    }
+
+    /** "Não fui": a previsão sai do calendário (as notas desse dia ficam como nota). Não conta horas nem dinheiro. */
+    fun recusarMuros(d: LocalDate) {
+        Avisos.tirar(getApplication(), AvisoMuros.idNotificacao(d))
+        if (dia(d) != null) { aviso = "${dataCurta(d)} já tinha horas guardadas."; return }
+        val notas = previsto(d)?.notas ?: ""
+        definirHorasPrevisto(d, "", "")
+        if (previsto(d) != null) marcarPrevisto(d.toString(), false, notas.trim())
+        else executar("A tirar…", "previsto", JSONObject().put("data", d.toString()).put("marcar", false).put("notas", ""),
+            "Dia deixou de estar previsto.")
+        aviso = "${dataCurta(d)}: não foste trabalhar. A previsão saiu do calendário."
     }
 
     /** "Alterar horas": abre o dia com as horas previstas já postas, para corrigir (ex.: 3 h em vez de 5 h). */

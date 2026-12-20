@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
 
     /** Uma vez: pede para tirar a app da poupança de bateria, para o alerta e a previsão chegarem a horas. */
     private fun pedirBateria() {
+        if (COLEGAS) return
         val p = getSharedPreferences("config", MODE_PRIVATE)
         if (p.getBoolean("pediuBateria", false)) return
         val pm = getSystemService(android.os.PowerManager::class.java)
@@ -57,7 +58,11 @@ class MainActivity : ComponentActivity() {
         i?.getStringExtra("muros")?.let { acao ->
             val d = i.getStringExtra("dia")?.let { dataOuNull(it) } ?: return
             vm.aPesquisar = false
-            if (acao == "sim") vm.confirmarMuros(d) else vm.alterarMuros(d)
+            when (acao) {
+                "sim" -> vm.confirmarMuros(d)
+                "nao" -> vm.recusarMuros(d)
+                else -> vm.alterarMuros(d)
+            }
             i.removeExtra("muros")
             return
         }

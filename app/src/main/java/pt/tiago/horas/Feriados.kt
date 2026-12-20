@@ -102,6 +102,35 @@ object Feriados {
         return m.also { cache[chave] = it }
     }
 
+    private val NACIONAIS = setOf("Ano Novo", "Sexta-feira Santa", "Páscoa", "Dia da Liberdade", "Dia do Trabalhador",
+        "Corpo de Deus", "Dia de Portugal", "Assunção de Nossa Senhora", "Implantação da República",
+        "Dia de Todos os Santos", "Restauração da Independência", "Imaculada Conceição", "Natal", "Carnaval")
+
+    /** Feriado ativo nesse dia: nacionais, o municipal do concelho e o Carnaval se estiver ligado. */
+    fun nacional(d: LocalDate): String? = doAno(d.year)[d]
+
+    /** Dias de férias gastos entre a e b: sem sábados, domingos nem feriados nacionais ativos. */
+    fun diasFerias(a: LocalDate, b: LocalDate): Int {
+        var n = 0; var d = a
+        while (!d.isAfter(b)) {
+            val fds = d.dayOfWeek == java.time.DayOfWeek.SATURDAY || d.dayOfWeek == java.time.DayOfWeek.SUNDAY
+            if (!fds && nacional(d) == null) n++
+            d = d.plusDays(1)
+        }
+        return n
+    }
+
+    /** Feriados nacionais em dias de semana entre a e b (os que não contam como férias). */
+    fun nacionaisEmSemana(a: LocalDate, b: LocalDate): List<Pair<LocalDate, String>> {
+        val out = mutableListOf<Pair<LocalDate, String>>(); var d = a
+        while (!d.isAfter(b)) {
+            val fds = d.dayOfWeek == java.time.DayOfWeek.SATURDAY || d.dayOfWeek == java.time.DayOfWeek.SUNDAY
+            if (!fds) nacional(d)?.let { out.add(d to it) }
+            d = d.plusDays(1)
+        }
+        return out
+    }
+
     fun nome(d: LocalDate): String? = doAno(d.year)[d]
     fun eFeriado(d: LocalDate): Boolean = nome(d) != null
 }

@@ -4,4 +4,4 @@ package pt.tiago.horas
 val COLEGAS: Boolean = BuildConfig.COLEGAS
 
 /** Número na escala por omissão: o do Tiago; nos colegas, cada um põe o seu. */
-val NUMERO_PADRAO: String = ""
+val NUMERO_PADRAO: String = if (COLEGAS) "" else "921"
