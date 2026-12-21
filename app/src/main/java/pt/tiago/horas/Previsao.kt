@@ -389,6 +389,37 @@ object Previsao {
         c.drawPath(p, linha(cor, 1.1f * u))
     }
 
+    private val DIA_COR = Color.parseColor("#F6C443"); private val NOITE_COR = Color.parseColor("#2F3A6B")
+
+    /**
+     * Faixa do dia e da noite: amarela do nascer ao pôr do sol, azul-escura do pôr ao nascer do sol.
+     * x0 = onde começa a primeira coluna; ini/fim = horas que a faixa cobre; pxMin = píxeis por minuto.
+     */
+    private fun desenharFaixa(c: Canvas, dia: Dia, x0: Float, ini: LocalDateTime, fim: LocalDateTime, pxMin: Float, y: Float, alt: Float) {
+        val nasc = dia.nascer ?: return; val por = dia.por ?: return
+        val cortes = mutableListOf(ini, fim)
+        var d = ini.toLocalDate()
+        while (!d.isAfter(fim.toLocalDate())) {
+            listOf(d.atTime(nasc), d.atTime(por)).filter { it.isAfter(ini) && it.isBefore(fim) }.forEach { cortes += it }
+            d = d.plusDays(1)
+        }
+        val pts = cortes.distinct().sorted()
+        fun x(t: LocalDateTime) = x0 + java.time.Duration.between(ini, t).toMinutes() * pxMin
+        val forma = Path().apply { addRoundRect(RectF(x(ini), y, x(fim), y + alt), alt / 2, alt / 2, Path.Direction.CW) }
+        c.save(); c.clipPath(forma)
+        for (i in 0 until pts.size - 1) {
+            val a = pts[i]; val b = pts[i + 1]
+            val meio = a.plusMinutes(java.time.Duration.between(a, b).toMinutes() / 2).toLocalTime()
+            val eDia = !meio.isBefore(nasc) && meio.isBefore(por)
+            c.drawRect(x(a), y, x(b), y + alt, cheio(if (eDia) DIA_COR else NOITE_COR))
+            val larg = x(b) - x(a)
+            val txt = if (eDia) "Dia" else "Noite"
+            val pn = pincel(alt * 0.72f, if (eDia) INK else Color.WHITE, true, Paint.Align.CENTER)
+            if (larg > pn.measureText(txt) + 16f) c.drawText(txt, (x(a) + x(b)) / 2, y + alt * 0.76f, pn)
+        }
+        c.restore()
+    }
+
     private fun hm(t: LocalTime) = "%02dh%02d".format(t.hour, t.minute)
 
     private fun hora2(t: LocalDateTime) = "%02dh".format(t.hour)
@@ -396,7 +427,7 @@ object Previsao {
     private const val H_TOPO = 262
     private const val H_HORAS = 46
     private const val H_TIT = 58
-    private const val H_SOL = 76     // linha do nascer / pôr do sol, por cima dos ícones
+    private const val H_SOL = 106    // linha do nascer / pôr do sol, por cima dos ícones
     private const val H_ICON = 120 + H_SOL
     private const val H_TEMP = 230
     private const val H_CHUVA = 220
@@ -475,6 +506,8 @@ object Previsao {
                     }
                 }
             }
+            // Faixa do dia e da noite.
+            desenharFaixa(c, dia, M, hs.first().t, hs.last().t.plusHours(1), w / 60f, y + 80f, 22f)
             // Ícones.
             hs.forEachIndexed { i, h ->
                 val fundo = if (servico(h.t)) SERV else BG
@@ -558,7 +591,7 @@ object Previsao {
     /** Cartão para a notificação (as notificações cortam imagens muito altas): o dia de 2 em 2 horas. */
     fun desenharCartao(dia: Dia): Bitmap {
         val als = alertas(dia)
-        val alt = H_TOPO + (if (als.isEmpty()) 0 else 52) + 250 + 60
+        val alt = H_TOPO + (if (als.isEmpty()) 0 else 52) + 250 + 90
         val bmp = Bitmap.createBitmap(L, alt, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(BG)
@@ -572,7 +605,7 @@ object Previsao {
         val servico = { t: LocalDateTime -> dia.servicos.any { !t.isBefore(it.inicio.withMinute(0).minusHours(1)) && t.isBefore(it.fim) } }
         hs.forEachIndexed { i, h ->
             val x = M + w * i + w / 2
-            val r = RectF(M + w * i, y, M + w * (i + 1), y + 300f)
+            val r = RectF(M + w * i, y, M + w * (i + 1), y + 330f)
             val fundo = if (servico(h.t)) SERV else BG
             c.drawRect(r, cheio(fundo))
             // Nascer e pôr do sol por cima do ícone (cada coluna são 2 horas).
@@ -580,12 +613,14 @@ object Previsao {
                 if (t != null && h.t.toLocalDate() == dia.d && (t.hour == h.t.hour || t.hour == h.t.hour + 1))
                     desenharSol(c, x, y + 24f, nascer, 2.6f)
             }
-            desenharIcone(c, x, y + 110f, tipo(h.codigo, h.dia), fundo, 3f)
+            desenharIcone(c, x, y + 140f, tipo(h.codigo, h.dia), fundo, 3f)
             val s = servico(h.t)
-            c.drawText(hora2(h.t), x, y + 180f, pincel(26f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
-            c.drawText(graus(h.temp), x, y + 226f, pincel(32f, INK, true, Paint.Align.CENTER))
-            c.drawText("${h.chuva}%", x, y + 270f, pincel(26f, if (h.chuva >= 50) RAIN else INK2, h.chuva >= 50, Paint.Align.CENTER))
+            c.drawText(hora2(h.t), x, y + 210f, pincel(26f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
+            c.drawText(graus(h.temp), x, y + 256f, pincel(32f, INK, true, Paint.Align.CENTER))
+            c.drawText("${h.chuva}%", x, y + 300f, pincel(26f, if (h.chuva >= 50) RAIN else INK2, h.chuva >= 50, Paint.Align.CENTER))
         }
+        // Faixa do dia e da noite (cada coluna são 2 horas).
+        if (hs.isNotEmpty()) desenharFaixa(c, dia, M, hs.first().t, hs.last().t.plusHours(2), w / 120f, y + 58f, 20f)
         return bmp
     }
 
