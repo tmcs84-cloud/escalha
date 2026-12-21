@@ -355,6 +355,7 @@ object Alertas {
 
     const val ANTES = "pt.tiago.horas.ANTES_DO_SERVICO"
     const val FOLGA = "pt.tiago.horas.TEMPO_FOLGA"
+    const val LIMPAR = "pt.tiago.horas.LIMPAR_EVENTOS"
     /** Hora do alerta do tempo nos dias sem serviço (folgas). */
     const val HORA_FOLGA = 8
 
@@ -409,6 +410,10 @@ object Alertas {
     fun agendar(ctx: Context) {
         agendarAntes(ctx)
         agendarFolga(ctx)
+        // Logo a seguir à meia-noite: apaga os eventos de ontem marcados para apagar sozinhos.
+        val meia = LocalDate.now().plusDays(1).atTime(0, 5).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        alarme(ctx, meia, PendingIntent.getBroadcast(ctx, 4, Intent(ctx, AlertaReceiver::class.java).setAction(LIMPAR),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         val agora = LocalDateTime.now()
         var quando = agora.toLocalDate().atTime(LocalTime.of(HORA, 0))
         if (!quando.isAfter(agora)) quando = quando.plusDays(1)
@@ -427,7 +432,8 @@ object Alertas {
 class AlertaReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {}
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> { try { Calendario.limparPassados(ctx) } catch (_: Exception) {} }
+            Alertas.LIMPAR -> { try { Calendario.limparPassados(ctx) } catch (_: Exception) {} }
             Alertas.ANTES -> {
                 val d = intent.getStringExtra("dia")?.let { dataOuNull(it) }
                 val ini = try { LocalDateTime.parse(intent.getStringExtra("inicio")) } catch (e: Exception) { null }

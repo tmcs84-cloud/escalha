@@ -594,7 +594,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val hoje = LocalDate.now()
-                val l = withContext(Dispatchers.IO) { Calendario.ler(getApplication(), hoje.minusYears(1), hoje.plusYears(1)) }
+                val l = withContext(Dispatchers.IO) {
+                    // Primeiro apaga os eventos já passados marcados para apagar sozinhos.
+                    Calendario.limparPassados(getApplication())
+                    Calendario.ler(getApplication(), hoje.minusYears(1), hoje.plusYears(1))
+                }
                 notasCal = l.groupBy { it.data.toString() }
                 // A app também dá os alarmes das notas, com o seu próprio som.
                 withContext(Dispatchers.IO) { AlarmesNotas.reagendar(getApplication(), l) }

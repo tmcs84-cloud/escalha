@@ -2125,11 +2125,12 @@ private fun CaixaNota(vm: AppViewModel, n: NotaCal, fechar: () -> Unit) {
     var texto by remember(n) { mutableStateOf(n.texto) }
     var hora by remember(n) { mutableStateOf(n.hora?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "") }
     var avisos by remember(n) { mutableStateOf(n.avisos.toSet().ifEmpty { setOf(0) }) }
+    var apagarDepois by remember(n) { mutableStateOf(n.apagarDepois) }
     var confirmar by remember { mutableStateOf(false) }
     // Ficheiros escolhidos numa nota nova, antes de a guardar (vão com ela ao carregar em "Guardar nota").
     var porAnexar by remember(n) { mutableStateOf<List<Pair<android.net.Uri, String?>>>(emptyList()) }
     val horaLida = hora.takeIf { it.isNotBlank() }?.let { java.time.LocalTime.parse(it) }
-    val mudou = texto.trim() != n.texto.trim() || horaLida != n.hora ||
+    val mudou = texto.trim() != n.texto.trim() || horaLida != n.hora || apagarDepois != n.apagarDepois ||
         (horaLida != null && avisos != n.avisos.toSet().ifEmpty { setOf(0) })
     val forma = RoundedCornerShape(10.dp)
     Column(Modifier.fillMaxWidth().clip(forma).border(1.5.dp, CorNota, forma)) {
@@ -2174,13 +2175,23 @@ private fun CaixaNota(vm: AppViewModel, n: NotaCal, fechar: () -> Unit) {
             }
         } else Text("Sem alarme: fica como evento de dia inteiro.", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Apagar sozinho depois de passar (da app e do Google Calendar).
+        Row(Modifier.fillMaxWidth().clickable { apagarDepois = !apagarDepois }, verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Delete, null, tint = CorNota); Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Apagar sozinho no dia seguinte", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                Text("Depois de passar, sai da app e do Google Calendar.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(apagarDepois, { apagarDepois = it })
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             Button(
                 enabled = texto.isNotBlank() && (mudou || n.id == 0L),
                 onClick = {
                     val nova = NotaCal(n.id, n.data, texto.trim(), horaLida,
-                        if (horaLida != null) avisos.sorted() else emptyList(), n.chave, n.daApp)
+                        if (horaLida != null) avisos.sorted() else emptyList(), n.chave, n.daApp, apagarDepois = apagarDepois)
                     if (n.id == 0L && porAnexar.isNotEmpty()) vm.guardarNotaComAnexos(nova, porAnexar)
                     else vm.guardarNotaCal(nova)
                     fechar()

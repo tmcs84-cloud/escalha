@@ -32,7 +32,9 @@ data class NotaCal(
     /** false = evento criado diretamente no Google Calendar (não pela app). */
     val daApp: Boolean = true,
     /** Evento que se repete (aniversários, etc.): só se muda no Google Calendar. */
-    val repete: Boolean = false
+    val repete: Boolean = false,
+    /** true = a app apaga sozinha o evento no dia seguinte (do telemóvel e do Google Calendar). */
+    val apagarDepois: Boolean = false
 )
 
 /**
@@ -43,6 +45,8 @@ data class NotaCal(
 object Calendario {
     const val CONTA = "tmcs84@gmail.com"
     const val MARCA = "[Controlo de Horas]"
+    /** Marca na descrição: apagar sozinho depois de passar. */
+    const val APAGAR = "[apagar-depois]"
 
     fun temPermissao(ctx: Context) =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
@@ -111,7 +115,8 @@ object Calendario {
                 val desc = c.getString(2) ?: ""
                 val daApp = desc.contains(MARCA)
                 val chave = Regex("""\[nota:([a-z0-9]+)]""").find(desc)?.groupValues?.get(1) ?: ""
-                val resto = desc.replace(MARCA, "").replace(Regex("""\[nota:[a-z0-9]+]"""), "").trim()
+                val apagarDepois = desc.contains(APAGAR)
+                val resto = desc.replace(MARCA, "").replace(APAGAR, "").replace(Regex("""\[nota:[a-z0-9]+]"""), "").trim()
                 val inicio = Instant.ofEpochMilli(c.getLong(3))
                 val diaInteiro = c.getInt(4) == 1
                 val repete = !c.getString(5).isNullOrBlank() || !c.getString(6).isNullOrBlank() || !c.isNull(7)
@@ -119,7 +124,7 @@ object Calendario {
                 else inicio.atZone(ZoneId.systemDefault()).let { it.toLocalDate() to it.toLocalTime().withSecond(0).withNano(0) }
                 if (data.isBefore(de) || data.isAfter(ate)) continue
                 val texto = (if (resto.isBlank()) titulo else "$titulo\n$resto").ifBlank { "(sem título)" }
-                out.add(NotaCal(id, data, texto, hora, avisos(ctx, id), chave, daApp, repete))
+                out.add(NotaCal(id, data, texto, hora, avisos(ctx, id), chave, daApp, repete, apagarDepois))
             }
         }
         return out
@@ -153,7 +158,7 @@ object Calendario {
             put(Events.CALENDAR_ID, cal)
             put(Events.TITLE, titulo)
             val chave = n.chave.ifBlank { Anexos.novaChave() }
-            put(Events.DESCRIPTION, (if (resto.isNotBlank()) "$resto\n\n" else "") + MARCA + " [nota:$chave]")
+            put(Events.DESCRIPTION, (if (resto.isNotBlank()) "$resto\n\n" else "") + MARCA + " [nota:$chave]" + if (n.apagarDepois) " $APAGAR" else "")
             if (n.hora != null) {
                 val ms = n.data.atTime(n.hora).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 put(Events.DTSTART, ms)
@@ -189,5 +194,21 @@ object Calendario {
 
     fun apagar(ctx: Context, id: Long) {
         ctx.contentResolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, id), null, null)
+    }
+
+    /**
+     * Apaga os eventos marcados com "Apagar sozinho no dia seguinte" cujo dia já passou
+     * (ex.: evento no dia 1 às 16h → apagado a partir do dia 2). Sai do telemóvel e do Google Calendar.
+     * Os eventos que se repetem nunca se apagam. Devolve quantos apagou.
+     */
+    fun limparPassados(ctx: Context): Int {
+        if (!temPermissao(ctx)) return 0
+        val hoje = LocalDate.now()
+        val velhos = try { ler(ctx, hoje.minusDays(90), hoje.minusDays(1)) } catch (_: Exception) { return 0 }
+        var n = 0
+        velhos.filter { it.apagarDepois && !it.repete && it.data.isBefore(hoje) }.map { it.id }.distinct().forEach { id ->
+            try { apagar(ctx, id); n++ } catch (_: Exception) {}
+        }
+        return n
     }
 }
