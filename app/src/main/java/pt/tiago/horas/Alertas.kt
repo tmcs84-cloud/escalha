@@ -354,6 +354,9 @@ object Alertas {
     /* ---------- agendamento ---------- */
 
     const val ANTES = "pt.tiago.horas.ANTES_DO_SERVICO"
+    const val FOLGA = "pt.tiago.horas.TEMPO_FOLGA"
+    /** Hora do alerta do tempo nos dias sem serviço (folgas). */
+    const val HORA_FOLGA = 8
 
     private fun alarme(ctx: Context, ms: Long, pi: PendingIntent) {
         val am = ctx.getSystemService(AlarmManager::class.java)
@@ -385,9 +388,27 @@ object Alertas {
         alarme(ctx, s.inicio.minusHours(1).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
     }
 
-    /** Marca o próximo alerta das 18h (hoje, se ainda não passou; senão amanhã) e o de 1 hora antes do próximo serviço. */
+    /** Nos dias sem serviço (folgas): alerta com a previsão do tempo às 8h desse dia. */
+    private fun agendarFolga(ctx: Context) {
+        val agora = LocalDateTime.now()
+        val prox = (0..15).map { agora.toLocalDate().plusDays(it.toLong()) }
+            .firstOrNull { d -> d.atTime(HORA_FOLGA, 0).isAfter(agora) && Previsao.servicos(ctx, d).isEmpty() }
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        val base = Intent(ctx, AlertaReceiver::class.java).setAction(FOLGA)
+        if (prox == null) {
+            PendingIntent.getBroadcast(ctx, 3, base, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it) }
+            return
+        }
+        val pi = PendingIntent.getBroadcast(ctx, 3, base.putExtra("dia", prox.toString()),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        alarme(ctx, prox.atTime(HORA_FOLGA, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), pi)
+    }
+
+    /** Marca o próximo alerta das 18h (hoje, se ainda não passou; senão amanhã), o de 1 hora antes do próximo serviço
+     *  e o do tempo na manhã da próxima folga. */
     fun agendar(ctx: Context) {
         agendarAntes(ctx)
+        agendarFolga(ctx)
         val agora = LocalDateTime.now()
         var quando = agora.toLocalDate().atTime(LocalTime.of(HORA, 0))
         if (!quando.isAfter(agora)) quando = quando.plusDays(1)
@@ -413,6 +434,11 @@ class AlertaReceiver : BroadcastReceiver() {
                 // Só se o serviço ainda existir à mesma hora (pode ter mudado entretanto).
                 val s = if (d != null && ini != null) Previsao.servicos(ctx, d).firstOrNull { it.inicio == ini } else null
                 if (d != null && s != null) Alertas.mostrar(ctx, d, "⏰ Daqui a 1 hora: ${s.nome} às ${Previsao.hh(s.inicio)}")
+            }
+            Alertas.FOLGA -> {
+                val d = intent.getStringExtra("dia")?.let { dataOuNull(it) }
+                // Só se o dia continuar sem serviço (pode ter sido marcado entretanto).
+                if (d != null && Previsao.servicos(ctx, d).isEmpty()) Alertas.mostrar(ctx, d, "🌤️ Folga: previsão do tempo para hoje")
             }
             // O alerta sai sempre, mesmo sem internet; a previsão vem quando houver internet.
             else -> Alertas.mostrar(ctx, LocalDate.now().plusDays(1))

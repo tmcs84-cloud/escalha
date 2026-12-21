@@ -48,7 +48,7 @@ import kotlin.math.sin
 /**
  * Previsão do tempo do DIA INTEIRO em Lamego (e até ao fim do serviço, se passar da meia-noite),
  * no mesmo modelo das imagens das 6h e das 18h: temperatura, probabilidade de chuva (%) e
- * quantidade (mm), rajadas, nascer/pôr do sol e avisos. As horas de serviço ficam destacadas.
+ * quantidade (mm), rajadas, nascer/pôr do sol e avisos. As horas de serviço ficam destacadas a amarelo.
  * - Cada alerta (18h da véspera e 1 hora antes do serviço) sai logo, mesmo sem internet.
  * - A previsão é pedida nesse momento, por isso é sempre a mais recente; com internet junta-se
  *   ao alerta, sem internet vem numa segunda notificação assim que a ligação voltar.
@@ -294,11 +294,13 @@ object Previsao {
     private const val M = 48f
     private const val COLS = 12
     private val BG = Color.parseColor("#FCFCFB"); private val INK = Color.parseColor("#0B0B0B"); private val INK2 = Color.parseColor("#52514E")
-    private val GRID = Color.parseColor("#E4E3DE"); private val NIGHT = Color.parseColor("#EEEEF4")
+    private val GRID = Color.parseColor("#E4E3DE")
     private val TEMP = Color.parseColor("#EB6834"); private val RAIN = Color.parseColor("#2A78D6"); private val RAIN_L = Color.parseColor("#A9CBF2")
     private val WIND = Color.parseColor("#1BAF7A"); private val WARN = Color.parseColor("#C0392B"); private val WARN_BG = Color.parseColor("#FDECEA")
     private val CLOUD = Color.parseColor("#9A9CA3"); private val SUN = Color.parseColor("#EDA100"); private val MOON = Color.parseColor("#6F73A8")
-    private val SERV = Color.parseColor("#FFE7D3"); private val SERV_INK = Color.parseColor("#C4501A")
+    // Horas de serviço a amarelo.
+    private val SERV = Color.parseColor("#FFF0A0"); private val SERV_INK = Color.parseColor("#9A7400")
+    private val POR = Color.parseColor("#E8590C")
 
     private fun pincel(tam: Float, cor: Int, negrito: Boolean = false, alinhar: Paint.Align = Paint.Align.LEFT) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = tam; color = cor; textAlign = alinhar
@@ -369,12 +371,33 @@ object Previsao {
         }
     }
 
+    /** Símbolo do nascer (seta para cima) ou do pôr do sol (seta para baixo): meio sol sobre o horizonte. */
+    private fun desenharSol(c: Canvas, cx: Float, cy: Float, nascer: Boolean, u: Float = 3f) {
+        val cor = if (nascer) SUN else POR
+        val hz = cy + 2f * u   // linha do horizonte
+        c.drawArc(RectF(cx - 4f * u, hz - 4f * u, cx + 4f * u, hz + 4f * u), 180f, 180f, true, cheio(cor))
+        for (i in 0..4) {
+            val a = Math.PI * (i / 4.0)
+            c.drawLine(cx + (5.4 * u * cos(a)).toFloat(), hz - (5.4 * u * sin(a)).toFloat(),
+                cx + (7.4 * u * cos(a)).toFloat(), hz - (7.4 * u * sin(a)).toFloat(), linha(cor, 1.2f * u * 0.75f))
+        }
+        c.drawLine(cx - 8.5f * u, hz, cx + 8.5f * u, hz, linha(INK2, 0.9f * u))
+        // Seta por baixo do horizonte.
+        val ponta = if (nascer) hz + 1.6f * u else hz + 5.4f * u
+        val base = if (nascer) hz + 4.4f * u else hz + 2.6f * u
+        val p = Path().apply { moveTo(cx - 2.4f * u, base); lineTo(cx, ponta); lineTo(cx + 2.4f * u, base) }
+        c.drawPath(p, linha(cor, 1.1f * u))
+    }
+
+    private fun hm(t: LocalTime) = "%02dh%02d".format(t.hour, t.minute)
+
     private fun hora2(t: LocalDateTime) = "%02dh".format(t.hour)
 
     private const val H_TOPO = 262
     private const val H_HORAS = 46
     private const val H_TIT = 58
-    private const val H_ICON = 120
+    private const val H_SOL = 76     // linha do nascer / pôr do sol, por cima dos ícones
+    private const val H_ICON = 120 + H_SOL
     private const val H_TEMP = 230
     private const val H_CHUVA = 220
     private const val H_VENTO = 210
@@ -407,7 +430,7 @@ object Previsao {
             y += bh + 20f
         }
 
-        // Serviços do dia (destacados a laranja nos gráficos).
+        // Serviços do dia (destacados a amarelo nos gráficos).
         sep(y); y += 24f
         if (dia.servicos.isEmpty()) {
             c.drawText("Sem serviço neste dia", M, y + 34f, pincel(32f, INK2)); y += 50f
@@ -432,10 +455,9 @@ object Previsao {
             y += 64f
             val y0 = y
             val yFim = y + alturaBloco() - 64 - 16
-            // Fundo: noite e horas de serviço.
+            // Fundo: horas de serviço (a amarelo).
             hs.forEachIndexed { i, h ->
                 val r = RectF(M + w * i, y0, M + w * (i + 1), yFim)
-                if (!h.dia) c.drawRect(r, cheio(NIGHT))
                 if (servico(h.t)) c.drawRect(r, cheio(Color.argb(150, Color.red(SERV), Color.green(SERV), Color.blue(SERV))))
             }
             fun horas(yy: Float) {
@@ -444,10 +466,19 @@ object Previsao {
                     c.drawText(hora2(h.t), xc(i), yy + 32f, pincel(27f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
                 }
             }
+            // Nascer e pôr do sol, por cima do ícone da hora em que acontecem.
+            hs.forEachIndexed { i, h ->
+                listOf(dia.nascer to true, dia.por to false).forEach { (t, nascer) ->
+                    if (t != null && h.t.toLocalDate() == dia.d && h.t.hour == t.hour) {
+                        desenharSol(c, xc(i), y + 22f, nascer)
+                        c.drawText(hm(t), xc(i), y + 68f, pincel(21f, if (nascer) SERV_INK else POR, true, Paint.Align.CENTER))
+                    }
+                }
+            }
             // Ícones.
             hs.forEachIndexed { i, h ->
-                val fundo = if (servico(h.t)) SERV else if (!h.dia) NIGHT else BG
-                desenharIcone(c, xc(i), y + H_ICON / 2f + 6f, tipo(h.codigo, h.dia), fundo)
+                val fundo = if (servico(h.t)) SERV else BG
+                desenharIcone(c, xc(i), y + H_SOL + (H_ICON - H_SOL) / 2f + 6f, tipo(h.codigo, h.dia), fundo)
             }
             y += H_ICON; horas(y); y += H_HORAS
 
@@ -492,7 +523,7 @@ object Previsao {
                 val g = h.rajada.roundToInt()
                 if (g > 0) c.drawLine(xc(i), yv(0.0) - 11f, xc(i), kotlin.math.min(yv(g.toDouble()) + 11f, yv(0.0) - 11.01f), linha(if (g >= 60) WARN else WIND, 22f))
                 val ty = (if (g > 0) yv(g.toDouble()) else yv(0.0)) - 10f
-                val fundo = if (servico(h.t)) SERV else if (!h.dia) NIGHT else BG
+                val fundo = if (servico(h.t)) SERV else BG
                 c.drawText("$g", xc(i), ty, pincel(25f, fundo, g >= 60, Paint.Align.CENTER).apply { style = Paint.Style.STROKE; strokeWidth = 6f })
                 c.drawText("$g", xc(i), ty, pincel(25f, INK, g >= 60, Paint.Align.CENTER))
             }
@@ -527,7 +558,7 @@ object Previsao {
     /** Cartão para a notificação (as notificações cortam imagens muito altas): o dia de 2 em 2 horas. */
     fun desenharCartao(dia: Dia): Bitmap {
         val als = alertas(dia)
-        val alt = H_TOPO + (if (als.isEmpty()) 0 else 52) + 250
+        val alt = H_TOPO + (if (als.isEmpty()) 0 else 52) + 250 + 60
         val bmp = Bitmap.createBitmap(L, alt, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(BG)
@@ -541,14 +572,19 @@ object Previsao {
         val servico = { t: LocalDateTime -> dia.servicos.any { !t.isBefore(it.inicio.withMinute(0).minusHours(1)) && t.isBefore(it.fim) } }
         hs.forEachIndexed { i, h ->
             val x = M + w * i + w / 2
-            val r = RectF(M + w * i, y, M + w * (i + 1), y + 240f)
-            val fundo = if (servico(h.t)) SERV else if (!h.dia) NIGHT else BG
+            val r = RectF(M + w * i, y, M + w * (i + 1), y + 300f)
+            val fundo = if (servico(h.t)) SERV else BG
             c.drawRect(r, cheio(fundo))
-            desenharIcone(c, x, y + 52f, tipo(h.codigo, h.dia), fundo, 3f)
+            // Nascer e pôr do sol por cima do ícone (cada coluna são 2 horas).
+            listOf(dia.nascer to true, dia.por to false).forEach { (t, nascer) ->
+                if (t != null && h.t.toLocalDate() == dia.d && (t.hour == h.t.hour || t.hour == h.t.hour + 1))
+                    desenharSol(c, x, y + 24f, nascer, 2.6f)
+            }
+            desenharIcone(c, x, y + 110f, tipo(h.codigo, h.dia), fundo, 3f)
             val s = servico(h.t)
-            c.drawText(hora2(h.t), x, y + 120f, pincel(26f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
-            c.drawText(graus(h.temp), x, y + 166f, pincel(32f, INK, true, Paint.Align.CENTER))
-            c.drawText("${h.chuva}%", x, y + 210f, pincel(26f, if (h.chuva >= 50) RAIN else INK2, h.chuva >= 50, Paint.Align.CENTER))
+            c.drawText(hora2(h.t), x, y + 180f, pincel(26f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
+            c.drawText(graus(h.temp), x, y + 226f, pincel(32f, INK, true, Paint.Align.CENTER))
+            c.drawText("${h.chuva}%", x, y + 270f, pincel(26f, if (h.chuva >= 50) RAIN else INK2, h.chuva >= 50, Paint.Align.CENTER))
         }
         return bmp
     }
