@@ -395,7 +395,8 @@ object Previsao {
      * Faixa do dia e da noite: amarela do nascer ao pôr do sol, azul-escura do pôr ao nascer do sol.
      * x0 = onde começa a primeira coluna; ini/fim = horas que a faixa cobre; pxMin = píxeis por minuto.
      */
-    private fun desenharFaixa(c: Canvas, dia: Dia, x0: Float, ini: LocalDateTime, fim: LocalDateTime, pxMin: Float, y: Float, alt: Float) {
+    private fun desenharFaixa(c: Canvas, dia: Dia, x0: Float, ini: LocalDateTime, fim: LocalDateTime, pxMin: Float, y: Float, alt: Float,
+                              colPx: Float) {
         val nasc = dia.nascer ?: return; val por = dia.por ?: return
         val cortes = mutableListOf(ini, fim)
         var d = ini.toLocalDate()
@@ -414,8 +415,33 @@ object Previsao {
             c.drawRect(x(a), y, x(b), y + alt, cheio(if (eDia) DIA_COR else NOITE_COR))
             val larg = x(b) - x(a)
             val txt = if (eDia) "Dia" else "Noite"
-            val pn = pincel(alt * 0.72f, if (eDia) INK else Color.WHITE, true, Paint.Align.CENTER)
-            if (larg > pn.measureText(txt) + 16f) c.drawText(txt, (x(a) + x(b)) / 2, y + alt * 0.76f, pn)
+            val pn = pincel(alt * 0.6f, if (eDia) INK else Color.WHITE, true, Paint.Align.CENTER)
+            val meioX = (x(a) + x(b)) / 2
+            val metade = pn.measureText(txt) / 2 + 8f
+            val comTexto = larg > metade * 2 + 8f
+            if (comTexto) c.drawText(txt, meioX, y + alt * 0.72f, pn)
+            // Vários símbolos ao longo da faixa: um sol (de dia) ou uma lua (de noite) em cada coluna.
+            val r = alt * 0.3f
+            var k = 0
+            while (true) {
+                val cx = x(ini) + colPx * (k + 0.5f); k++
+                if (cx > x(b)) break
+                if (cx - r < x(a) + 3f || cx + r > x(b) - 3f) continue
+                if (comTexto && kotlin.math.abs(cx - meioX) < metade + r) continue
+                val cy = y + alt / 2
+                if (eDia) {
+                    val cor = Color.parseColor("#C77700")
+                    c.drawCircle(cx, cy, r * 0.55f, cheio(cor))
+                    for (j in 0 until 8) {
+                        val ang = j * Math.PI / 4
+                        c.drawLine(cx + (r * 0.8f * cos(ang)).toFloat(), cy + (r * 0.8f * sin(ang)).toFloat(),
+                            cx + (r * 1.15f * cos(ang)).toFloat(), cy + (r * 1.15f * sin(ang)).toFloat(), linha(cor, r * 0.2f))
+                    }
+                } else {
+                    c.drawCircle(cx, cy, r, cheio(Color.parseColor("#F2EBC9")))
+                    c.drawCircle(cx + r * 0.5f, cy - r * 0.35f, r * 0.85f, cheio(NOITE_COR))
+                }
+            }
         }
         c.restore()
     }
@@ -427,7 +453,7 @@ object Previsao {
     private const val H_TOPO = 262
     private const val H_HORAS = 46
     private const val H_TIT = 58
-    private const val H_SOL = 106    // linha do nascer / pôr do sol, por cima dos ícones
+    private const val H_SOL = 116    // linha do nascer / pôr do sol, por cima dos ícones
     private const val H_ICON = 120 + H_SOL
     private const val H_TEMP = 230
     private const val H_CHUVA = 220
@@ -507,7 +533,7 @@ object Previsao {
                 }
             }
             // Faixa do dia e da noite.
-            desenharFaixa(c, dia, M, hs.first().t, hs.last().t.plusHours(1), w / 60f, y + 80f, 22f)
+            desenharFaixa(c, dia, M, hs.first().t, hs.last().t.plusHours(1), w / 60f, y + 78f, 30f, w)
             // Ícones.
             hs.forEachIndexed { i, h ->
                 val fundo = if (servico(h.t)) SERV else BG
@@ -620,7 +646,7 @@ object Previsao {
             c.drawText("${h.chuva}%", x, y + 300f, pincel(26f, if (h.chuva >= 50) RAIN else INK2, h.chuva >= 50, Paint.Align.CENTER))
         }
         // Faixa do dia e da noite (cada coluna são 2 horas).
-        if (hs.isNotEmpty()) desenharFaixa(c, dia, M, hs.first().t, hs.last().t.plusHours(2), w / 120f, y + 58f, 20f)
+        if (hs.isNotEmpty()) desenharFaixa(c, dia, M, hs.first().t, hs.last().t.plusHours(2), w / 120f, y + 56f, 28f, w)
         return bmp
     }
 
