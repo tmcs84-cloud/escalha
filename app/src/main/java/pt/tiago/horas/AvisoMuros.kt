@@ -110,13 +110,10 @@ object AvisoMuros {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(abrir("alterar", id + 2))
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.checkbox_on_background, "Sim, confirmo", abrir("sim", id + 1))
             .addAction(android.R.drawable.ic_menu_edit, "Alterar horas", abrir("alterar", id + 2))
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Não fui", abrir("nao", id + 3))
-        try { NotificationManagerCompat.from(ctx).notify(id, b.build()) } catch (_: SecurityException) {}
+        try { NotificationManagerCompat.from(ctx).notify(id, Avisos.prende(b, ctx, id, android.R.drawable.ic_popup_reminder).build()) } catch (_: SecurityException) {}
     }
 }
 

@@ -124,7 +124,7 @@ object Tarefas {
             .setContentIntent(abrir)
             .addAction(android.R.drawable.checkbox_on_background, "Feito ✓", feito)
         // Fica na barra e no ecrã bloqueado até carregar em "Entendi" (ou "Feito").
-        val n = Avisos.fixa(b, ctx, codigo(id)).build()
+        val n = Avisos.fixa(b, ctx, codigo(id), android.R.drawable.ic_popup_reminder).build()
         try { NotificationManagerCompat.from(ctx).notify(codigo(id), n) } catch (_: SecurityException) {}
     }
 }

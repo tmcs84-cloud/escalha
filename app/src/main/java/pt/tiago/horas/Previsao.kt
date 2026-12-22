@@ -706,18 +706,19 @@ object Previsao {
         } else {
             Triple("Tempo · ${Alertas.tituloDia(d)}", prev, d.toEpochDay().toInt() + ID_SEGUNDA)
         }
+        val imagem = desenharCartao(dia).let {
+            Bitmap.createScaledBitmap(it, 720, (it.height * 720f / it.width).roundToInt(), true)
+        }
         val b = NotificationCompat.Builder(ctx, Sons.canal(ctx, TipoSom.ESCALA))
             .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
             .setContentTitle(titulo)
             .setContentText(texto.lines().first())
-            .setStyle(NotificationCompat.BigPictureStyle().bigPicture(desenharCartao(dia).let {
-                Bitmap.createScaledBitmap(it, 720, (it.height * 720f / it.width).roundToInt(), true)
-            }).setSummaryText(texto))
+            .setStyle(NotificationCompat.BigPictureStyle().bigPicture(imagem).setSummaryText(texto))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(juntar)   // ao juntar ao alerta, não toca outra vez
             .setContentIntent(abrir)
         // Fica na barra e no ecrã bloqueado até carregar em "Entendi".
-        val n = Avisos.fixa(b, ctx, id).build()
+        val n = Avisos.fixa(b, ctx, id, android.R.drawable.ic_menu_my_calendar, imagem).build()
         try { NotificationManagerCompat.from(ctx).notify(id, n) } catch (_: SecurityException) {}
     }
 }

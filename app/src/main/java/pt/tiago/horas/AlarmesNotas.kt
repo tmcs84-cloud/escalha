@@ -96,7 +96,7 @@ object AlarmesNotas {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(abrir)
         // Fica na barra e no ecrã bloqueado até carregar em "Entendi".
-        val n = Avisos.fixa(b, ctx, id).build()
+        val n = Avisos.fixa(b, ctx, id, android.R.drawable.ic_popup_reminder).build()
         try { NotificationManagerCompat.from(ctx).notify(id, n) } catch (_: SecurityException) {}
     }
 }

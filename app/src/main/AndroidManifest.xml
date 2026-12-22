@@ -73,6 +73,7 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".EntendiReceiver" android:exported="false" />
+        <receiver android:name=".ReporReceiver" android:exported="false" />
         <receiver android:name=".AvisoMurosReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

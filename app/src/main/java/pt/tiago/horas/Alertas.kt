@@ -343,7 +343,7 @@ object Alertas {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(abrir)
         // Fica na barra e no ecrã bloqueado até carregar em "Entendi".
-        val n = Avisos.fixa(b, ctx, id).build()
+        val n = Avisos.fixa(b, ctx, id, android.R.drawable.ic_menu_my_calendar).build()
         val ok = try { NotificationManagerCompat.from(ctx).notify(id, n); true } catch (e: SecurityException) { false }
         if (ok) Previsao.alertaMostrado(ctx, d, titulo, corpo)
         // Previsão do tempo pedida agora (a mais recente); vem quando houver internet (logo, se já houver).
