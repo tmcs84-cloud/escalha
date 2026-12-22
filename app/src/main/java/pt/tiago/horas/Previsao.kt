@@ -450,6 +450,30 @@ object Previsao {
 
     private fun hora2(t: LocalDateTime) = "%02dh".format(t.hour)
 
+    /** Pinta o período de cada serviço, das horas exatas de entrada às de saída (x0 = hora ini; pxMin = píxeis por minuto). */
+    private fun pintarServicos(c: Canvas, dia: Dia, x0: Float, ini: LocalDateTime, fim: LocalDateTime, pxMin: Float, y: Float, y2: Float, cor: Int) {
+        fun x(t: LocalDateTime) = x0 + java.time.Duration.between(ini, t).toMinutes() * pxMin
+        // Junta os períodos que se tocam ou sobrepõem, para a cor sair igual em todo o lado.
+        val juntos = mutableListOf<Pair<LocalDateTime, LocalDateTime>>()
+        dia.servicos.map { maxOf(it.inicio, ini) to minOf(it.fim, fim) }.filter { it.first.isBefore(it.second) }.sortedBy { it.first }.forEach { p ->
+            val u = juntos.lastOrNull()
+            if (u != null && !p.first.isAfter(u.second)) juntos[juntos.size - 1] = u.first to maxOf(u.second, p.second) else juntos += p
+        }
+        juntos.forEach { (a, b) -> c.drawRect(x(a), y, x(b), y2, cheio(cor)) }
+    }
+
+    /**
+     * Horas por baixo dos ícones, escritas nas linhas entre colunas, como numa régua: o ícone entre 08h e 09h
+     * é o tempo das 08h às 09h. Assim o amarelo do serviço começa e acaba mesmo na hora certa.
+     */
+    private fun escreverHoras(c: Canvas, dia: Dia, x0: Float, ini: LocalDateTime, colunas: Int, passo: Long, w: Float, y: Float, tam: Float) {
+        for (k in 0..colunas) {
+            val t = ini.plusHours(k * passo)
+            val s = dia.servicos.any { !t.isBefore(it.inicio) && !t.isAfter(it.fim) }
+            c.drawText(if (k == colunas && t.hour == 0) "24h" else hora2(t), x0 + w * k, y, pincel(tam, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
+        }
+    }
+
     private const val H_TOPO = 262
     private const val H_HORAS = 46
     private const val H_TIT = 58
@@ -502,7 +526,8 @@ object Previsao {
         // Blocos de 12 horas.
         val w = (L - 2 * M) / COLS
         fun xc(i: Int) = M + w * i + w / 2
-        val servico = { t: LocalDateTime -> dia.servicos.any { !t.isBefore(it.inicio.withMinute(0)) && t.isBefore(it.fim) } }
+        // O meio da coluna está dentro do serviço? (cor por trás dos ícones e dos números)
+        val servico = { t: LocalDateTime -> t.plusMinutes(30).let { m -> dia.servicos.any { !m.isBefore(it.inicio) && m.isBefore(it.fim) } } }
         for (hs in blocos) {
             sep(y)
             val fimB = hs.last().t.plusHours(1)
@@ -513,16 +538,9 @@ object Previsao {
             val y0 = y
             val yFim = y + alturaBloco() - 64 - 16
             // Fundo: horas de serviço (a amarelo).
-            hs.forEachIndexed { i, h ->
-                val r = RectF(M + w * i, y0, M + w * (i + 1), yFim)
-                if (servico(h.t)) c.drawRect(r, cheio(Color.argb(150, Color.red(SERV), Color.green(SERV), Color.blue(SERV))))
-            }
-            fun horas(yy: Float) {
-                hs.forEachIndexed { i, h ->
-                    val s = servico(h.t)
-                    c.drawText(hora2(h.t), xc(i), yy + 32f, pincel(27f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
-                }
-            }
+            pintarServicos(c, dia, M, hs.first().t, fimB, w / 60f, y0, yFim,
+                Color.argb(150, Color.red(SERV), Color.green(SERV), Color.blue(SERV)))
+            fun horas(yy: Float) = escreverHoras(c, dia, M, hs.first().t, hs.size, 1, w, yy + 32f, 27f)
             // Nascer e pôr do sol, por cima do ícone da hora em que acontecem.
             hs.forEachIndexed { i, h ->
                 listOf(dia.nascer to true, dia.por to false).forEach { (t, nascer) ->
@@ -628,23 +646,21 @@ object Previsao {
         }
         val hs = dia.horas.filter { it.t.toLocalDate() == dia.d && it.t.hour % 2 == 0 }.ifEmpty { dia.horas }.take(COLS)
         val w = (L - 2 * M) / COLS
-        val servico = { t: LocalDateTime -> dia.servicos.any { !t.isBefore(it.inicio.withMinute(0).minusHours(1)) && t.isBefore(it.fim) } }
+        val servico = { t: LocalDateTime -> t.plusHours(1).let { m -> dia.servicos.any { !m.isBefore(it.inicio) && m.isBefore(it.fim) } } }
+        if (hs.isNotEmpty()) pintarServicos(c, dia, M, hs.first().t, hs.last().t.plusHours(2), w / 120f, y, y + 330f, SERV)
         hs.forEachIndexed { i, h ->
             val x = M + w * i + w / 2
-            val r = RectF(M + w * i, y, M + w * (i + 1), y + 330f)
             val fundo = if (servico(h.t)) SERV else BG
-            c.drawRect(r, cheio(fundo))
             // Nascer e pôr do sol por cima do ícone (cada coluna são 2 horas).
             listOf(dia.nascer to true, dia.por to false).forEach { (t, nascer) ->
                 if (t != null && h.t.toLocalDate() == dia.d && (t.hour == h.t.hour || t.hour == h.t.hour + 1))
                     desenharSol(c, x, y + 24f, nascer, 2.6f)
             }
             desenharIcone(c, x, y + 140f, tipo(h.codigo, h.dia), fundo, 3f)
-            val s = servico(h.t)
-            c.drawText(hora2(h.t), x, y + 210f, pincel(26f, if (s) SERV_INK else INK2, s, Paint.Align.CENTER))
             c.drawText(graus(h.temp), x, y + 256f, pincel(32f, INK, true, Paint.Align.CENTER))
             c.drawText("${h.chuva}%", x, y + 300f, pincel(26f, if (h.chuva >= 50) RAIN else INK2, h.chuva >= 50, Paint.Align.CENTER))
         }
+        if (hs.isNotEmpty()) escreverHoras(c, dia, M, hs.first().t, hs.size, 2, w, y + 210f, 26f)
         // Faixa do dia e da noite (cada coluna são 2 horas).
         if (hs.isNotEmpty()) desenharFaixa(c, dia, M, hs.first().t, hs.last().t.plusHours(2), w / 120f, y + 56f, 28f, w)
         return bmp
