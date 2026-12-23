@@ -67,6 +67,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Ecrã de pesquisa aberto. */
     var aPesquisar by mutableStateOf(false)
 
+    /** Ecrã da contagem dos turnos: aberto, período (0 = mês, 1 = ano, 2 = tudo) e mês/ano escolhido. */
+    var aContar by mutableStateOf(false)
+    var contagemPeriodo by mutableStateOf(1)
+    var contagemMes by mutableStateOf(YearMonth.now())
+
+    /** Tudo o que está marcado na GNR no período escolhido. */
+    fun marcados(): List<Marcado> {
+        versaoExtras
+        return Contagem.tudo(getApplication(), turnos.values, { horasTurnoNome(it) }, java.time.LocalDateTime.now()).filter {
+            when (contagemPeriodo) {
+                0 -> YearMonth.from(it.data) == contagemMes
+                1 -> it.data.year == contagemMes.year
+                else -> true
+            }
+        }
+    }
+
     fun anexosDaNota(chave: String): List<Anexo> = if (chave.isBlank()) emptyList() else anexos.filter { it.nota == chave }
     var valorHora by mutableStateOf(prefs.getFloat("valorHora", 10f).toDouble())
         private set
@@ -921,7 +938,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Guarda o quadro da GNR de uma vez: turno (com troca, se houver) e serviços a mais. */
     fun guardarGnr(d: LocalDate, turno: DiaEscala?, trocaCom: String?, extras: List<Triple<String, String, String>>,
-                   texto: String) {
+                   texto: String, valorGratificado: Double) {
         when {
             turno == null -> definirTurno(d, null)
             turno.codigo == FOLGA_EXTRA -> folgaExtra(d, true)
@@ -935,6 +952,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             Alertas.mudarExtra(getApplication(), d, tipo, x != null, x?.second ?: "", x?.third ?: "")
         }
         Alertas.guardarTextoGnr(getApplication(), d, texto)
+        Alertas.guardarValorExtra(getApplication(), d, "Gratificado", valorGratificado)
         versaoExtras++
         Alertas.agendar(getApplication())
         aviso = "GNR de ${dataCurta(d)} guardado."
@@ -1236,6 +1254,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var versaoExtras by mutableStateOf(0)
         private set
     fun extras(d: LocalDate): List<Triple<String, String, String>> { versaoExtras; return Alertas.extras(getApplication(), d) }
+    /** Valor posto no gratificado desse dia (0 = nenhum). */
+    fun valorGratificado(d: LocalDate): Double { versaoExtras; return Alertas.valorExtra(getApplication(), d, "Gratificado") }
     /** Texto escrito no quadro da GNR nesse dia. */
     fun textoGnr(d: LocalDate): String { versaoExtras; return Alertas.textoGnr(getApplication(), d) }
     fun mudarExtra(d: LocalDate, tipo: String, ligado: Boolean, entrada: String = "", saida: String = "") {

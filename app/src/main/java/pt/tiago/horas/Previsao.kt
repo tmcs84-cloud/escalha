@@ -621,22 +621,24 @@ object Previsao {
     /** Onde está cada bloco de horas na imagem: hora em que começa, n.º de colunas (1 h cada), topo, fundo e altura da imagem. */
     data class Bloco(val ini: LocalDateTime, val colunas: Int, val y0: Float, val y1: Float, val altImagem: Int)
 
-    private val AGORA = Color.parseColor("#C2185B")
+    private val AGORA = Color.parseColor("#D5006D")
 
     /** Desenha a barra "agora" num ecrã onde a imagem tem a largura larg. Fora das horas da imagem, não desenha nada. */
     fun desenharAgora(c: Canvas, larg: Float, blocos: List<Bloco>, agora: LocalDateTime) {
         val b = blocos.firstOrNull { !agora.isBefore(it.ini) && agora.isBefore(it.ini.plusHours(it.colunas.toLong())) } ?: return
         val x = M + java.time.Duration.between(b.ini, agora).toMinutes() * ((L - 2 * M) / COLS / 60f)
         c.save(); c.scale(larg / L, larg / L)
-        c.drawLine(x, b.y0 - 4f, x, b.y1, linha(Color.argb(190, 255, 255, 255), 11f))
-        c.drawLine(x, b.y0 - 4f, x, b.y1, linha(AGORA, 5f))
+        c.drawLine(x, b.y0 - 4f, x, b.y1, linha(Color.WHITE, 20f))
+        c.drawLine(x, b.y0 - 4f, x, b.y1, linha(AGORA, 12f))
+        c.drawCircle(x, b.y1, 11f, cheio(AGORA))
         // Etiqueta com a hora, em cima da barra (sem sair da imagem).
         val txt = "%02d:%02d".format(agora.hour, agora.minute)
-        val pt = pincel(30f, Color.WHITE, true, Paint.Align.CENTER)
-        val meia = pt.measureText(txt) / 2 + 16f
+        val pt = pincel(36f, Color.WHITE, true, Paint.Align.CENTER)
+        val meia = pt.measureText(txt) / 2 + 18f
         val cx = x.coerceIn(6f + meia, L - 6f - meia)
-        c.drawRoundRect(RectF(cx - meia, b.y0 - 46f, cx + meia, b.y0 - 4f), 21f, 21f, cheio(AGORA))
-        c.drawText(txt, cx, b.y0 - 14f, pt)
+        c.drawRoundRect(RectF(cx - meia, b.y0 - 56f, cx + meia, b.y0 - 4f), 26f, 26f, cheio(AGORA))
+        c.drawPath(Path().apply { moveTo(x - 16f, b.y0 - 6f); lineTo(x + 16f, b.y0 - 6f); lineTo(x, b.y0 + 16f); close() }, cheio(AGORA))
+        c.drawText(txt, cx, b.y0 - 17f, pt)
         c.restore()
     }
 

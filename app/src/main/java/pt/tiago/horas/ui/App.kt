@@ -87,6 +87,10 @@ fun App(vm: AppViewModel) {
             BackHandler { vm.emEdicao = null }
             EditorDia(vm, vm.emEdicao!!)
         }
+        vm.aContar -> {
+            BackHandler { vm.aContar = false }
+            EcraContagem(vm)
+        }
         else -> Principal(vm) { config = true }
     }
     if (!config) PrimeiraVez(vm)
@@ -413,6 +417,9 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                                 leadingIcon = { Icon(Icons.Filled.Undo, null) },
                                 onClick = { menu = false; desfazerEscala = true })
                         }
+                        DropdownMenuItem(text = { Text("Contagem dos turnos") },
+                            leadingIcon = { Icon(Icons.Filled.Leaderboard, null) },
+                            onClick = { menu = false; vm.contagemMes = vm.mes; vm.aContar = true })
                         DropdownMenuItem(text = { Text("Importar gratificados (PDF ou foto)") },
                             leadingIcon = { Icon(Icons.Filled.LocalPolice, null) },
                             onClick = { menu = false; escolherGratificados.launch(arrayOf("application/pdf", "image/*")) })
@@ -557,6 +564,9 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                 if (vista == 0) {
                 Calendario(vm, mes)
                 Legenda()
+                OutlinedButton(onClick = { vm.contagemMes = vm.mes; vm.aContar = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Leaderboard, null); Spacer(Modifier.width(8.dp)); Text("Contagem dos turnos da GNR")
+                }
                 val nPrev = vm.previstosDoMes(mes).size
                 if (!COLEGAS && nPrev > 0) Text(
                     if (nPrev == 1) "1 dia previsto para trabalhar" else "$nPrev dias previstos para trabalhar",
@@ -912,6 +922,95 @@ private fun MiniMes(vm: AppViewModel, mes: YearMonth, modifier: Modifier, abrir:
             }
             Text(if (t.dias > 0) "${horasTxt(t.minutos)} · ${euros(t.valor)}" else " ",
                 fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+/* ---------------- contagem dos turnos da GNR ---------------- */
+
+/** Quantos AT1, PO2, gratificados, tribunais, folgas… no mês, no ano ou desde sempre. Tocar numa linha mostra os dias. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun EcraContagem(vm: AppViewModel) {
+    val todos = vm.marcados()
+    val slots = listOf("AT1", "AT2", "AT3", "PO1", "PO2", "PO3").map { vm.horasTurnoNome(it).ifBlank { it } }
+    var aberta by remember { mutableStateOf<String?>(null) }
+    val p = vm.contagemPeriodo
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("Contagem dos turnos") },
+            navigationIcon = { IconButton(onClick = { vm.aContar = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") } },
+            colors = barra())
+    }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1 to "Ano", 0 to "Mês", 2 to "Tudo").forEach { (i, n) ->
+                    FilterChip(selected = p == i, onClick = { vm.contagemPeriodo = i }, label = { Text(n) })
+                }
+            }
+            if (p < 2) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val passo = if (p == 0) 1L else 12L
+                IconButton(onClick = { vm.contagemMes = vm.contagemMes.minusMonths(passo) }) { Icon(Icons.Filled.ChevronLeft, "Anterior") }
+                Text(if (p == 0) mesTxt(vm.contagemMes.atDay(1)) else "${vm.contagemMes.year}", Modifier.weight(1f),
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                IconButton(onClick = { vm.contagemMes = vm.contagemMes.plusMonths(passo) }) { Icon(Icons.Filled.ChevronRight, "Seguinte") }
+            }
+            if (todos.isEmpty()) Text("Nada marcado na GNR neste período.")
+            @Composable
+            fun Seccao(titulo: String, l: List<Marcado>, comHoras: Boolean) {
+                if (l.isEmpty()) return
+                val linhas = Contagem.linhas(l, slots)
+                Text(titulo, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Text("", Modifier.weight(1f))
+                            Text("Feitos", Modifier.width(64.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.labelMedium)
+                            Text("Por fazer", Modifier.width(72.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.labelMedium)
+                        }
+                        linhas.forEach { x ->
+                            HorizontalDivider()
+                            val chave = "$titulo/${x.nome}"
+                            Row(Modifier.fillMaxWidth().clickable { aberta = if (aberta == chave) null else chave }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(x.nome, fontWeight = FontWeight.SemiBold)
+                                    if (comHoras && x.minutosFeitos > 0) Text(horasTxt(x.minutosFeitos) + " feitas", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (x.valorFeito > 0) Text("Valor: ${euros(x.valorFeito)}", style = MaterialTheme.typography.bodyMedium,
+                                        color = CorPago, fontWeight = FontWeight.SemiBold)
+                                    if (x.valorPorFazer > 0) Text("Por fazer: ${euros(x.valorPorFazer)}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text("${x.feitos}", Modifier.width(64.dp), textAlign = TextAlign.End, fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium)
+                                Text("${x.porFazer}", Modifier.width(72.dp), textAlign = TextAlign.End,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (aberta == chave) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                x.dias.forEach { m ->
+                                    AssistChip(onClick = { vm.abrir(m.data) }, label = {
+                                        Text("%02d/%02d".format(m.data.dayOfMonth, m.data.monthValue) + (if (p == 2) "/${m.data.year}" else "") +
+                                            (if (m.valor > 0) " · ${euros(m.valor)}" else "") + if (m.feito) " ✓" else "")
+                                    })
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val min = linhas.sumOf { it.minutosFeitos }
+                            Text("Total" + if (comHoras && min > 0) " (${horasTxt(min)} feitas)" else "", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                            Text("${linhas.sumOf { it.feitos }}", Modifier.width(64.dp), textAlign = TextAlign.End, fontWeight = FontWeight.Bold)
+                            Text("${linhas.sumOf { it.porFazer }}", Modifier.width(72.dp), textAlign = TextAlign.End)
+                        }
+                    }
+                }
+            }
+            Seccao("Turnos", todos.filter { it.eServico && !it.aMais }, true)
+            Seccao("Gratificados, tribunais e outros a mais", todos.filter { it.aMais }, true)
+            Seccao("Folgas e férias", todos.filter { !it.eServico }, false)
+            if (todos.isNotEmpty()) Text("Toca numa linha para ver os dias. Um serviço passa a feito depois da hora de saída. " +
+                "Só conta o que está marcado na app; as folgas da sequência que não vieram na escala não entram.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -1810,8 +1909,16 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
     // Texto livre do dia.
     val textoGuardado = vm.textoGnr(d)
     var texto by remember(d, textoGuardado) { mutableStateOf(textoGuardado) }
+    // Valor do gratificado, em euros (total desse gratificado).
+    val valorGuardado = vm.valorGratificado(d)
+    var valorTxt by remember(d, valorGuardado) {
+        mutableStateOf(if (valorGuardado > 0) "%.2f".format(java.util.Locale.ROOT, valorGuardado).removeSuffix(".00").replace('.', ',') else "")
+    }
+    val valorMal = valorTxt.isNotBlank() && valorTxt.replace(',', '.').toDoubleOrNull() == null
+    val valorGrat = if (exRasc.any { it.first == "Gratificado" }) arred(valorTxt.replace(',', '.').toDoubleOrNull() ?: 0.0) else 0.0
     val t = tRasc
-    val mudou = t != tGuardado || trocaCom != trocaGuardada || exRasc != extrasGuardados || texto.trim() != textoGuardado
+    val mudou = t != tGuardado || trocaCom != trocaGuardada || exRasc != extrasGuardados || texto.trim() != textoGuardado ||
+        (!valorMal && valorGrat != valorGuardado)
     var outroE by remember(d) { mutableStateOf(if (t?.codigo == "Outro") t.entrada else "") }
     var outroS by remember(d) { mutableStateOf(if (t?.codigo == "Outro") t.saida else "") }
     var pedirTroca by remember(d) { mutableStateOf<Pair<DiaEscala, List<String>>?>(null) }
@@ -1826,7 +1933,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                 TextButton(onClick = {
                     confirmarTroca = null
                     tRasc = novo; trocaCom = com
-                    vm.guardarGnr(d, novo, com, exRasc, texto)
+                    vm.guardarGnr(d, novo, com, exRasc, texto, valorGrat)
                 }) { Text("Confirmar troca") }
             },
             dismissButton = { TextButton(onClick = { confirmarTroca = null }) { Text("Cancelar") } }
@@ -1867,7 +1974,8 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                         t.codigo == FOLGA_EXTRA -> "Folga extra"
                         t.eFerias -> "Férias"
                         else -> "${t.codigo} (folga)"
-                    } + exRasc.joinToString("") { (tipo, e, s) -> "\n+ $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das $e às $s" else "") } +
+                    } + exRasc.joinToString("") { (tipo, e, s) -> "\n+ $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das $e às $s" else "") +
+                        (if (tipo == "Gratificado" && valorGrat > 0) " · ${euros(valorGrat)}" else "") } +
                         (if (texto.isNotBlank()) "\n📝 ${texto.trim()}" else ""),
                     color = textoTurno, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium
                 )
@@ -2021,6 +2129,9 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                     BotaoHora("Entrada", e0, Modifier.weight(1f)) { mudarEx(tipo, it, s0) }
                     BotaoHora("Saída", s0, Modifier.weight(1f)) { mudarEx(tipo, e0, it) }
                 }
+                if (tipo == "Gratificado") OutlinedTextField(value = valorTxt, onValueChange = { v -> valorTxt = v.filter { it.isDigit() || it == ',' || it == '.' } },
+                    label = { Text("Valor do gratificado (€)") }, singleLine = true, isError = valorMal, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 val (local, cols) = vm.detalheExtra(d, tipo)
                 if (tipo == "Gratificado") vm.trocaGratificado(d)?.let { com ->
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CorTroca.copy(alpha = 0.15f))
@@ -2046,7 +2157,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                     onClick = { tRasc = DiaEscala(d, "Outro", outroE, outroS); trocaCom = null }) { Text("Pôr") }
             }
             if (t != null) TextButton(onClick = { tRasc = null; trocaCom = null }) { Text("Tirar o turno deste dia", color = CorPorPagar) }
-            BotaoGuardarQuadro("Guardar GNR", mudou, CorServico) { vm.guardarGnr(d, t, trocaCom, exRasc, texto) }
+            BotaoGuardarQuadro("Guardar GNR", mudou, CorServico) { vm.guardarGnr(d, t, trocaCom, exRasc, texto, valorGrat) }
     }
 }
 

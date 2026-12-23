@@ -45,6 +45,12 @@ object Alertas {
         return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { Triple(it.optString("t"), it.optString("e"), it.optString("s")) } }
     }
 
+    /** Todos os dias com serviços a mais. */
+    fun diasComExtras(ctx: Context): List<LocalDate> {
+        val o = try { JSONObject(prefs(ctx).getString("extras", "{}") ?: "{}") } catch (e: Exception) { return emptyList() }
+        return o.keys().asSequence().toList().mapNotNull { dataOuNull(it) }
+    }
+
     /** Liga, desliga ou muda um serviço a mais. O local e os colegas (da folha dos gratificados) mantêm-se. */
     fun mudarExtra(ctx: Context, d: LocalDate, tipo: String, ligado: Boolean, entrada: String, saida: String,
                    local: String? = null, colegas: List<String>? = null) {
@@ -92,6 +98,23 @@ object Alertas {
         val a = o.optJSONArray(d.toString()) ?: return
         for (i in 0 until a.length()) a.optJSONObject(i)?.let { x ->
             if (x.optString("t") == "Gratificado") { if (com == null) x.remove("tr") else x.put("tr", com) }
+        }
+        prefs(ctx).edit().putString("extras", o.toString()).apply()
+    }
+
+    /** Valor (total, em euros) de um serviço a mais desse dia; 0 = sem valor posto. */
+    fun valorExtra(ctx: Context, d: LocalDate, tipo: String): Double {
+        val o = try { JSONObject(prefs(ctx).getString("extras", "{}") ?: "{}") } catch (e: Exception) { return 0.0 }
+        val a = o.optJSONArray(d.toString()) ?: return 0.0
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { x -> if (x.optString("t") == tipo) return x.optDouble("v", 0.0) }
+        return 0.0
+    }
+
+    fun guardarValorExtra(ctx: Context, d: LocalDate, tipo: String, valor: Double) {
+        val o = try { JSONObject(prefs(ctx).getString("extras", "{}") ?: "{}") } catch (e: Exception) { return }
+        val a = o.optJSONArray(d.toString()) ?: return
+        for (i in 0 until a.length()) a.optJSONObject(i)?.let { x ->
+            if (x.optString("t") == tipo) { if (valor > 0) x.put("v", valor) else x.remove("v") }
         }
         prefs(ctx).edit().putString("extras", o.toString()).apply()
     }
