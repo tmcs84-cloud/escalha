@@ -1,0 +1,22 @@
+name: Publicar Escalha
+# Este ramo tem só o APK já assinado com a chave fixa. Confirma a assinatura e publica-o.
+on:
+  push:
+    branches: [apk]
+permissions:
+  contents: write
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirmar que a assinatura é a de sempre
+        run: |
+          S=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)
+          "${S}apksigner" verify --print-certs Escalha.apk | tee certs.txt
+          grep -q "923ba8d643bd0f1a60d65475230fc9e563f795704c4087f9cbfc9a2d4256a861" certs.txt
+      - name: Publicar o APK para descarregar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload escalha Escalha.apk --clobber
