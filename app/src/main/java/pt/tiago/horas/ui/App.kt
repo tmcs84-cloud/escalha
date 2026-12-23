@@ -38,6 +38,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
@@ -1804,14 +1807,11 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
     var tRasc by remember(d, tGuardado) { mutableStateOf(tGuardado) }
     var trocaCom by remember(d, tGuardado, trocaGuardada) { mutableStateOf(trocaGuardada) }
     var exRasc by remember(d, extrasGuardados) { mutableStateOf(extrasGuardados) }
-    // Texto livre de cada serviço (gratificado, tribunal…) e do dia.
-    val textosGuardados = vm.textosGnr(d)
-    var txRasc by remember(d, textosGuardados) { mutableStateOf(textosGuardados) }
+    // Texto livre do dia.
+    val textoGuardado = vm.textoGnr(d)
+    var texto by remember(d, textoGuardado) { mutableStateOf(textoGuardado) }
     val t = tRasc
-    // Só contam os textos dos serviços marcados (e o do dia), sem espaços a mais.
-    val textos = txRasc.filterKeys { k -> k == Alertas.TEXTO_DIA || exRasc.any { it.first == k } }
-        .mapValues { it.value.trim() }.filterValues { it.isNotBlank() }
-    val mudou = t != tGuardado || trocaCom != trocaGuardada || exRasc != extrasGuardados || textos != textosGuardados
+    val mudou = t != tGuardado || trocaCom != trocaGuardada || exRasc != extrasGuardados || texto.trim() != textoGuardado
     var outroE by remember(d) { mutableStateOf(if (t?.codigo == "Outro") t.entrada else "") }
     var outroS by remember(d) { mutableStateOf(if (t?.codigo == "Outro") t.saida else "") }
     var pedirTroca by remember(d) { mutableStateOf<Pair<DiaEscala, List<String>>?>(null) }
@@ -1826,7 +1826,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                 TextButton(onClick = {
                     confirmarTroca = null
                     tRasc = novo; trocaCom = com
-                    vm.guardarGnr(d, novo, com, exRasc, textos)
+                    vm.guardarGnr(d, novo, com, exRasc, texto)
                 }) { Text("Confirmar troca") }
             },
             dismissButton = { TextButton(onClick = { confirmarTroca = null }) { Text("Cancelar") } }
@@ -1854,7 +1854,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
         )
     }
     Quadro("GNR", "não conta para o dinheiro", Icons.Filled.Shield, CorServico,
-        apagar = if (tGuardado != null || extrasGuardados.isNotEmpty() || textosGuardados.isNotEmpty()) ({ vm.apagarGnrDia(d) }) else null) {
+        apagar = if (tGuardado != null || extrasGuardados.isNotEmpty() || textoGuardado.isNotBlank()) ({ vm.apagarGnrDia(d) }) else null) {
             // O turno numa caixa com a cor da GNR (serviço, folga ou férias).
             val g = gnrDoDia(folga, t)
             val fundoTurno = if (g.fundo == Color.Transparent) MaterialTheme.colorScheme.surfaceVariant else g.fundo
@@ -1867,8 +1867,8 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                         t.codigo == FOLGA_EXTRA -> "Folga extra"
                         t.eFerias -> "Férias"
                         else -> "${t.codigo} (folga)"
-                    } + exRasc.joinToString("") { (tipo, e, s) -> "\n+ $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das $e às $s" else "") + (textos[tipo]?.let { "\n📝 $it" } ?: "") } +
-                        (textos[Alertas.TEXTO_DIA]?.let { "\n📝 $it" } ?: ""),
+                    } + exRasc.joinToString("") { (tipo, e, s) -> "\n+ $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das $e às $s" else "") } +
+                        (if (texto.isNotBlank()) "\n📝 ${texto.trim()}" else ""),
                     color = textoTurno, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium
                 )
             }
@@ -2035,11 +2035,9 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                 cols.filter { it != vm.numeroEscala }.takeIf { it.isNotEmpty() }?.let { c ->
                     Text("Com: " + c.sortedBy { it.toIntOrNull() ?: 0 }.joinToString(", ") { vm.nomeDoNumero(it) }, style = MaterialTheme.typography.bodyMedium)
                 }
-                CaixaTextoServico("Texto do serviço: $tipo", "Ex.: contactar o senhor Y, rua X", txRasc[tipo] ?: "") { txRasc = txRasc + (tipo to it) }
             }
-            CaixaTextoServico("Texto do dia de serviço", "Qualquer assunto do serviço", txRasc[Alertas.TEXTO_DIA] ?: "") {
-                txRasc = txRasc + (Alertas.TEXTO_DIA to it)
-            }
+            OutlinedTextField(value = texto, onValueChange = { texto = it }, label = { Text("Texto") },
+                minLines = 2, modifier = Modifier.fillMaxWidth())
             Text("Outro horário", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BotaoHora("Entrada", outroE, Modifier.weight(1f)) { outroE = it }
@@ -2048,15 +2046,8 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                     onClick = { tRasc = DiaEscala(d, "Outro", outroE, outroS); trocaCom = null }) { Text("Pôr") }
             }
             if (t != null) TextButton(onClick = { tRasc = null; trocaCom = null }) { Text("Tirar o turno deste dia", color = CorPorPagar) }
-            BotaoGuardarQuadro("Guardar GNR", mudou, CorServico) { vm.guardarGnr(d, t, trocaCom, exRasc, textos) }
+            BotaoGuardarQuadro("Guardar GNR", mudou, CorServico) { vm.guardarGnr(d, t, trocaCom, exRasc, texto) }
     }
-}
-
-/** Caixa de texto livre no quadro da GNR (de um serviço ou do dia). */
-@Composable
-private fun CaixaTextoServico(titulo: String, exemplo: String, valor: String, mudar: (String) -> Unit) {
-    OutlinedTextField(value = valor, onValueChange = mudar, label = { Text(titulo) }, placeholder = { Text(exemplo) },
-        minLines = 2, modifier = Modifier.fillMaxWidth())
 }
 
 /** Setinhas para passar ao dia anterior/seguinte sem voltar ao mês. */
@@ -2728,7 +2719,7 @@ private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate) {
     LaunchedEffect(d) {
         while (true) {
             val f = pt.tiago.horas.Previsao.ficheiro(ctx, d)
-            if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3600 * 1000L)
+            if (!f.exists() || !pt.tiago.horas.Previsao.temBlocos(ctx, d) || System.currentTimeMillis() - f.lastModified() > 3600 * 1000L)
                 pt.tiago.horas.Previsao.pedir(ctx, d, notificar = false)
             delay(15 * 60 * 1000L)
         }
@@ -2749,6 +2740,9 @@ private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate) {
         }
     }
     val imagem = img ?: return
+    // Barra da hora atual, por cima da imagem: anda a cada minuto (só no dia, ou turno, que está a decorrer).
+    val blocos = remember(imagem) { pt.tiago.horas.Previsao.lerBlocos(ctx, d, imagem.height) }
+    val barra = barraAgora(blocos)
     var grande by remember(d) { mutableStateOf(false) }
     // Veio do toque na notificação: abre logo a previsão em ecrã inteiro.
     LaunchedEffect(vm.verPrevisao, d) {
@@ -2756,11 +2750,23 @@ private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate) {
     }
     Text("Previsão do tempo (dia inteiro)", fontWeight = FontWeight.Bold)
     androidx.compose.foundation.Image(imagem, "Previsão do tempo",
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { grande = true },
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { grande = true }.then(barra),
         contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
     if (grande) androidx.compose.ui.window.Dialog(onDismissRequest = { grande = false },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        ImagemComZoom(imagem) { grande = false }
+        ImagemComZoom(imagem, barra) { grande = false }
+    }
+}
+
+/** Desenha a barra da hora atual por cima da imagem da previsão. */
+@Composable
+private fun barraAgora(blocos: List<pt.tiago.horas.Previsao.Bloco>): Modifier {
+    fun minuto() = java.time.LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES)
+    // Vê as horas de 5 em 5 segundos (acerta logo ao voltar à app); só redesenha quando muda o minuto.
+    val agora = produceState(minuto()) { while (true) { value = minuto(); delay(5000) } }
+    return Modifier.drawWithContent {
+        drawContent()
+        drawIntoCanvas { pt.tiago.horas.Previsao.desenharAgora(it.nativeCanvas, size.width, blocos, agora.value) }
     }
 }
 
@@ -2769,7 +2775,7 @@ private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate) {
  * toque duplo para aumentar ali (ou voltar ao tamanho normal). Fecha no ✕ ou no botão de voltar.
  */
 @Composable
-private fun ImagemComZoom(imagem: androidx.compose.ui.graphics.ImageBitmap, fechar: () -> Unit) {
+private fun ImagemComZoom(imagem: androidx.compose.ui.graphics.ImageBitmap, barra: Modifier, fechar: () -> Unit) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
         val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
         val ih = bw * imagem.height / imagem.width   // altura da imagem com a largura do ecrã
@@ -2806,7 +2812,7 @@ private fun ImagemComZoom(imagem: androidx.compose.ui.graphics.ImageBitmap, fech
                     .graphicsLayer {
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
                         scaleX = s; scaleY = s; translationX = tx; translationY = ty
-                    },
+                    }.then(barra),
                 contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
         }
         IconButton(onClick = fechar, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)

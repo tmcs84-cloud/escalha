@@ -59,27 +59,20 @@ object Alertas {
         })
         if (novo.length() == 0) o.remove(d.toString()) else o.put(d.toString(), novo)
         prefs(ctx).edit().putString("extras", o.toString()).apply()
-        // Serviço tirado: o texto escrito nele também sai.
-        if (!ligado) textos(ctx, d).let { if (tipo in it) guardarTextos(ctx, d, it - tipo) }
     }
 
-    /* ---------- texto livre em cada serviço (ex.: "Contactar o senhor Y, rua X") ---------- */
+    /* ---------- texto livre do dia (ex.: "Contactar o senhor Y, gratificado na rua X") ---------- */
 
-    /** Chave do texto geral do dia (os outros textos têm o nome do serviço: Gratificado, Tribunal…). */
-    const val TEXTO_DIA = "_dia"
-
-    /** Textos escritos no quadro da GNR nesse dia: serviço → texto. */
-    fun textos(ctx: Context, d: LocalDate): Map<String, String> {
-        val o = try { JSONObject(prefs(ctx).getString("textosGnr", "{}") ?: "{}") } catch (e: Exception) { return emptyMap() }
-        val x = o.optJSONObject(d.toString()) ?: return emptyMap()
-        return x.keys().asSequence().associateWith { x.optString(it) }.filterValues { it.isNotBlank() }
+    /** Texto escrito no quadro da GNR nesse dia ("" = nenhum). Na versão 1.37 havia um por serviço: aparecem juntos. */
+    fun textoGnr(ctx: Context, d: LocalDate): String {
+        val o = try { JSONObject(prefs(ctx).getString("textosGnr", "{}") ?: "{}") } catch (e: Exception) { return "" }
+        val x = o.optJSONObject(d.toString()) ?: return o.optString(d.toString())
+        return x.keys().asSequence().toList().map { x.optString(it) }.filter { it.isNotBlank() }.joinToString("\n")
     }
 
-    fun guardarTextos(ctx: Context, d: LocalDate, l: Map<String, String>) {
+    fun guardarTextoGnr(ctx: Context, d: LocalDate, texto: String) {
         val o = try { JSONObject(prefs(ctx).getString("textosGnr", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
-        val x = JSONObject()
-        l.forEach { (k, v) -> if (v.isNotBlank()) x.put(k, v.trim()) }
-        if (x.length() == 0) o.remove(d.toString()) else o.put(d.toString(), x)
+        if (texto.isBlank()) o.remove(d.toString()) else o.put(d.toString(), texto.trim())
         prefs(ctx).edit().putString("textosGnr", o.toString()).apply()
     }
 
@@ -286,8 +279,8 @@ object Alertas {
         val t = lerTurno(ctx, d)
         val folgaSeq = t == null && Folgas.eFolga(d, Folgas.ler(p.getString("segundasFolga", null)))
         val ex = extras(ctx, d)
-        val notas = textos(ctx, d)
-        if (t == null && !folgaSeq && ex.isEmpty() && notas.isEmpty()) return null
+        val nota = textoGnr(ctx, d)
+        if (t == null && !folgaSeq && ex.isEmpty() && nota.isBlank()) return null
         val linhas = mutableListOf<String>()
         val horas = if (t?.trabalha == true) " das ${h(t.entrada)} às ${h(t.saida, saida = true)}" else ""
         val n = t?.let { numeroTurno(it.codigo) }
@@ -327,9 +320,8 @@ object Alertas {
                 (if (local.isNotBlank()) " em $local" else "") +
                 (cols.filter { it != numero }.takeIf { it.isNotEmpty() }?.let { c -> " (com " + juntar(c.map { nomeDoNumero(ctx, it) }) + ")" } ?: "") +
                 (if (tipo == "Gratificado") trocaGratificado(ctx, d)?.let { " ⇄ troca com ${nomeDoNumero(ctx, it)}" } ?: "" else "")
-            notas[tipo]?.let { linhas += "📝 $it" }
         }
-        notas[TEXTO_DIA]?.let { linhas += "📝 $it" }
+        if (nota.isNotBlank()) linhas += "📝 $nota"
         trocaDoDia(ctx, d)?.let { com -> linhas += "🔁 Troca com $com" }
         return tituloDia(d) to linhas.joinToString("\n")
     }

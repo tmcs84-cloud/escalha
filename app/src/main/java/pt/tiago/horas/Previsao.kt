@@ -483,10 +483,12 @@ object Previsao {
     private const val H_CHUVA = 220
     private const val H_VENTO = 210
 
-    private fun alturaBloco() = 64 + H_ICON + H_HORAS + 3 * (H_TIT + H_HORAS) + H_TEMP + H_CHUVA + H_VENTO + 16
+    private const val H_CAB = 108   // "Das 00h às 12h" e, por baixo, espaço para a etiqueta da hora atual
+
+    private fun alturaBloco() = H_CAB + H_ICON + H_HORAS + 3 * (H_TIT + H_HORAS) + H_TEMP + H_CHUVA + H_VENTO + 16
 
     /** Imagem completa do dia (para ver na app): blocos de 12 horas, como nas imagens das 6h e das 18h. */
-    fun desenhar(dia: Dia): Bitmap {
+    fun desenhar(dia: Dia, posicoes: MutableList<Bloco>? = null): Bitmap {
         val als = alertas(dia)
         val blocos = dia.horas.chunked(COLS)
         val hAlertas = if (als.isEmpty()) 0 else als.size * 56 + 24 + 20
@@ -534,9 +536,10 @@ object Previsao {
             c.drawText("Das ${hora2(hs.first().t)} às ${if (fimB.hour == 0) "24h" else hora2(fimB)}" +
                 if (hs.first().t.toLocalDate() != dia.d) " (dia ${hs.first().t.dayOfMonth})" else "",
                 M, y + 46f, pincel(34f, INK, true))
-            y += 64f
+            y += H_CAB
             val y0 = y
-            val yFim = y + alturaBloco() - 64 - 16
+            val yFim = y + alturaBloco() - H_CAB - 16
+            posicoes?.add(Bloco(hs.first().t, hs.size, y0, yFim, alt))
             // Fundo: horas de serviço (a amarelo).
             pintarServicos(c, dia, M, hs.first().t, fimB, w / 60f, y0, yFim,
                 Color.argb(150, Color.red(SERV), Color.green(SERV), Color.blue(SERV)))
@@ -613,6 +616,42 @@ object Previsao {
         return bmp
     }
 
+    /* ---------- barra da hora atual (por cima da imagem, na app) ---------- */
+
+    /** Onde está cada bloco de horas na imagem: hora em que começa, n.º de colunas (1 h cada), topo, fundo e altura da imagem. */
+    data class Bloco(val ini: LocalDateTime, val colunas: Int, val y0: Float, val y1: Float, val altImagem: Int)
+
+    private val AGORA = Color.parseColor("#C2185B")
+
+    /** Desenha a barra "agora" num ecrã onde a imagem tem a largura larg. Fora das horas da imagem, não desenha nada. */
+    fun desenharAgora(c: Canvas, larg: Float, blocos: List<Bloco>, agora: LocalDateTime) {
+        val b = blocos.firstOrNull { !agora.isBefore(it.ini) && agora.isBefore(it.ini.plusHours(it.colunas.toLong())) } ?: return
+        val x = M + java.time.Duration.between(b.ini, agora).toMinutes() * ((L - 2 * M) / COLS / 60f)
+        c.save(); c.scale(larg / L, larg / L)
+        c.drawLine(x, b.y0 - 4f, x, b.y1, linha(Color.argb(190, 255, 255, 255), 11f))
+        c.drawLine(x, b.y0 - 4f, x, b.y1, linha(AGORA, 5f))
+        // Etiqueta com a hora, em cima da barra (sem sair da imagem).
+        val txt = "%02d:%02d".format(agora.hour, agora.minute)
+        val pt = pincel(30f, Color.WHITE, true, Paint.Align.CENTER)
+        val meia = pt.measureText(txt) / 2 + 16f
+        val cx = x.coerceIn(6f + meia, L - 6f - meia)
+        c.drawRoundRect(RectF(cx - meia, b.y0 - 46f, cx + meia, b.y0 - 4f), 21f, 21f, cheio(AGORA))
+        c.drawText(txt, cx, b.y0 - 14f, pt)
+        c.restore()
+    }
+
+    private fun ficheiroBlocos(ctx: Context, d: LocalDate) = File(ficheiro(ctx, d).parentFile, "$d.blocos")
+
+    /** Imagens feitas antes desta versão não têm as posições: pede-se uma nova. */
+    fun temBlocos(ctx: Context, d: LocalDate) = ficheiroBlocos(ctx, d).exists()
+
+    fun lerBlocos(ctx: Context, d: LocalDate, altImagem: Int): List<Bloco> = try {
+        ficheiroBlocos(ctx, d).readLines().filter { it.isNotBlank() }.map { l ->
+            val p = l.split(" ")
+            Bloco(LocalDateTime.parse(p[0]), p[1].toInt(), p[2].toFloat(), p[3].toFloat(), p[4].toInt())
+        }.filter { it.altImagem == altImagem }
+    } catch (e: Exception) { emptyList() }
+
     /** Topo comum: local, dia, máx./mín., chuva, nascer e pôr do sol. Devolve o y onde acaba. */
     private fun topo(c: Canvas, dia: Dia): Float {
         c.drawText(LOCAL, M, 66f, pincel(48f, INK, true))
@@ -670,7 +709,8 @@ object Previsao {
 
     fun ficheiro(ctx: Context, d: LocalDate) = File(File(ctx.filesDir, "previsao").apply { mkdirs() }, "$d.png")
 
-    fun guardar(ctx: Context, d: LocalDate, bmp: Bitmap) {
+    fun guardar(ctx: Context, d: LocalDate, bmp: Bitmap, blocos: List<Bloco>) {
+        ficheiroBlocos(ctx, d).writeText(blocos.joinToString("\n") { "${it.ini} ${it.colunas} ${it.y0} ${it.y1} ${it.altImagem}" })
         // Escreve primeiro numa cópia e só depois troca, para a app nunca ler uma imagem a meio.
         val f = ficheiro(ctx, d)
         val tmp = File(f.parentFile, "$d.tmp")
@@ -733,7 +773,9 @@ class PrevisaoWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p
         try {
             val dia = Previsao.obter(ctx, d)
             if (dia.horas.isEmpty()) return@withContext Result.success()
-            Previsao.guardar(ctx, d, Previsao.desenhar(dia))
+            val blocos = mutableListOf<Previsao.Bloco>()
+            val imagem = Previsao.desenhar(dia, blocos)
+            Previsao.guardar(ctx, d, imagem, blocos)
             if (inputData.getBoolean("notificar", true)) Previsao.notificar(ctx, d, dia)
             Result.success()
         } catch (e: Exception) {
