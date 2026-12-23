@@ -1804,8 +1804,14 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
     var tRasc by remember(d, tGuardado) { mutableStateOf(tGuardado) }
     var trocaCom by remember(d, tGuardado, trocaGuardada) { mutableStateOf(trocaGuardada) }
     var exRasc by remember(d, extrasGuardados) { mutableStateOf(extrasGuardados) }
+    // Texto livre de cada serviço (gratificado, tribunal…) e do dia.
+    val textosGuardados = vm.textosGnr(d)
+    var txRasc by remember(d, textosGuardados) { mutableStateOf(textosGuardados) }
     val t = tRasc
-    val mudou = t != tGuardado || trocaCom != trocaGuardada || exRasc != extrasGuardados
+    // Só contam os textos dos serviços marcados (e o do dia), sem espaços a mais.
+    val textos = txRasc.filterKeys { k -> k == Alertas.TEXTO_DIA || exRasc.any { it.first == k } }
+        .mapValues { it.value.trim() }.filterValues { it.isNotBlank() }
+    val mudou = t != tGuardado || trocaCom != trocaGuardada || exRasc != extrasGuardados || textos != textosGuardados
     var outroE by remember(d) { mutableStateOf(if (t?.codigo == "Outro") t.entrada else "") }
     var outroS by remember(d) { mutableStateOf(if (t?.codigo == "Outro") t.saida else "") }
     var pedirTroca by remember(d) { mutableStateOf<Pair<DiaEscala, List<String>>?>(null) }
@@ -1820,7 +1826,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                 TextButton(onClick = {
                     confirmarTroca = null
                     tRasc = novo; trocaCom = com
-                    vm.guardarGnr(d, novo, com, exRasc)
+                    vm.guardarGnr(d, novo, com, exRasc, textos)
                 }) { Text("Confirmar troca") }
             },
             dismissButton = { TextButton(onClick = { confirmarTroca = null }) { Text("Cancelar") } }
@@ -1848,7 +1854,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
         )
     }
     Quadro("GNR", "não conta para o dinheiro", Icons.Filled.Shield, CorServico,
-        apagar = if (tGuardado != null || extrasGuardados.isNotEmpty()) ({ vm.apagarGnrDia(d) }) else null) {
+        apagar = if (tGuardado != null || extrasGuardados.isNotEmpty() || textosGuardados.isNotEmpty()) ({ vm.apagarGnrDia(d) }) else null) {
             // O turno numa caixa com a cor da GNR (serviço, folga ou férias).
             val g = gnrDoDia(folga, t)
             val fundoTurno = if (g.fundo == Color.Transparent) MaterialTheme.colorScheme.surfaceVariant else g.fundo
@@ -1861,7 +1867,8 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                         t.codigo == FOLGA_EXTRA -> "Folga extra"
                         t.eFerias -> "Férias"
                         else -> "${t.codigo} (folga)"
-                    } + exRasc.joinToString("") { (tipo, e, s) -> "\n+ $tipo" + if (e.isNotBlank() && s.isNotBlank()) " das $e às $s" else "" },
+                    } + exRasc.joinToString("") { (tipo, e, s) -> "\n+ $tipo" + (if (e.isNotBlank() && s.isNotBlank()) " das $e às $s" else "") + (textos[tipo]?.let { "\n📝 $it" } ?: "") } +
+                        (textos[Alertas.TEXTO_DIA]?.let { "\n📝 $it" } ?: ""),
                     color = textoTurno, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium
                 )
             }
@@ -2028,6 +2035,10 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                 cols.filter { it != vm.numeroEscala }.takeIf { it.isNotEmpty() }?.let { c ->
                     Text("Com: " + c.sortedBy { it.toIntOrNull() ?: 0 }.joinToString(", ") { vm.nomeDoNumero(it) }, style = MaterialTheme.typography.bodyMedium)
                 }
+                CaixaTextoServico("Texto do serviço: $tipo", "Ex.: contactar o senhor Y, rua X", txRasc[tipo] ?: "") { txRasc = txRasc + (tipo to it) }
+            }
+            CaixaTextoServico("Texto do dia de serviço", "Qualquer assunto do serviço", txRasc[Alertas.TEXTO_DIA] ?: "") {
+                txRasc = txRasc + (Alertas.TEXTO_DIA to it)
             }
             Text("Outro horário", style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2037,8 +2048,15 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                     onClick = { tRasc = DiaEscala(d, "Outro", outroE, outroS); trocaCom = null }) { Text("Pôr") }
             }
             if (t != null) TextButton(onClick = { tRasc = null; trocaCom = null }) { Text("Tirar o turno deste dia", color = CorPorPagar) }
-            BotaoGuardarQuadro("Guardar GNR", mudou, CorServico) { vm.guardarGnr(d, t, trocaCom, exRasc) }
+            BotaoGuardarQuadro("Guardar GNR", mudou, CorServico) { vm.guardarGnr(d, t, trocaCom, exRasc, textos) }
     }
+}
+
+/** Caixa de texto livre no quadro da GNR (de um serviço ou do dia). */
+@Composable
+private fun CaixaTextoServico(titulo: String, exemplo: String, valor: String, mudar: (String) -> Unit) {
+    OutlinedTextField(value = valor, onValueChange = mudar, label = { Text(titulo) }, placeholder = { Text(exemplo) },
+        minLines = 2, modifier = Modifier.fillMaxWidth())
 }
 
 /** Setinhas para passar ao dia anterior/seguinte sem voltar ao mês. */

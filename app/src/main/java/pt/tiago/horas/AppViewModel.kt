@@ -365,7 +365,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ---------- cópia dos dados da GNR na folha (para recuperar ao reinstalar) ---------- */
 
-    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares")
+    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "textosGnr", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares")
     private var aRestaurar = false
     private var copiaJob: kotlinx.coroutines.Job? = null
 
@@ -920,7 +920,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Alertas.colegasLinhasPrevia(getApplication(), d, numeroEscala, meu, trocaCom)
 
     /** Guarda o quadro da GNR de uma vez: turno (com troca, se houver) e serviços a mais. */
-    fun guardarGnr(d: LocalDate, turno: DiaEscala?, trocaCom: String?, extras: List<Triple<String, String, String>>) {
+    fun guardarGnr(d: LocalDate, turno: DiaEscala?, trocaCom: String?, extras: List<Triple<String, String, String>>,
+                   textos: Map<String, String>) {
         when {
             turno == null -> definirTurno(d, null)
             turno.codigo == FOLGA_EXTRA -> folgaExtra(d, true)
@@ -933,6 +934,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val x = extras.firstOrNull { it.first == tipo }
             Alertas.mudarExtra(getApplication(), d, tipo, x != null, x?.second ?: "", x?.third ?: "")
         }
+        // Só ficam os textos dos serviços que continuam no dia, mais o texto geral.
+        val tipos = extras.map { it.first } + Alertas.TEXTO_DIA
+        Alertas.guardarTextos(getApplication(), d, textos.filterKeys { it in tipos })
         versaoExtras++
         Alertas.agendar(getApplication())
         aviso = "GNR de ${dataCurta(d)} guardado."
@@ -1234,6 +1238,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var versaoExtras by mutableStateOf(0)
         private set
     fun extras(d: LocalDate): List<Triple<String, String, String>> { versaoExtras; return Alertas.extras(getApplication(), d) }
+    /** Textos escritos no quadro da GNR (um por serviço, mais o geral do dia). */
+    fun textosGnr(d: LocalDate): Map<String, String> { versaoExtras; return Alertas.textos(getApplication(), d) }
     fun mudarExtra(d: LocalDate, tipo: String, ligado: Boolean, entrada: String = "", saida: String = "") {
         Alertas.mudarExtra(getApplication(), d, tipo, ligado, entrada, saida)
         versaoExtras++
@@ -1456,6 +1462,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         if (Alertas.trocaGratificado(ctx, d) != null) desfazerTrocaGratificado(d)
         Alertas.extras(ctx, d).forEach { (tipo, _, _) -> Alertas.mudarExtra(ctx, d, tipo, false, "", "") }
+        Alertas.guardarTextos(ctx, d, emptyMap())
         definirTurno(d, null)
         versaoExtras++
         Alertas.agendar(ctx)

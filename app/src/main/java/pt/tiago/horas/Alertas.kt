@@ -59,6 +59,28 @@ object Alertas {
         })
         if (novo.length() == 0) o.remove(d.toString()) else o.put(d.toString(), novo)
         prefs(ctx).edit().putString("extras", o.toString()).apply()
+        // Serviço tirado: o texto escrito nele também sai.
+        if (!ligado) textos(ctx, d).let { if (tipo in it) guardarTextos(ctx, d, it - tipo) }
+    }
+
+    /* ---------- texto livre em cada serviço (ex.: "Contactar o senhor Y, rua X") ---------- */
+
+    /** Chave do texto geral do dia (os outros textos têm o nome do serviço: Gratificado, Tribunal…). */
+    const val TEXTO_DIA = "_dia"
+
+    /** Textos escritos no quadro da GNR nesse dia: serviço → texto. */
+    fun textos(ctx: Context, d: LocalDate): Map<String, String> {
+        val o = try { JSONObject(prefs(ctx).getString("textosGnr", "{}") ?: "{}") } catch (e: Exception) { return emptyMap() }
+        val x = o.optJSONObject(d.toString()) ?: return emptyMap()
+        return x.keys().asSequence().associateWith { x.optString(it) }.filterValues { it.isNotBlank() }
+    }
+
+    fun guardarTextos(ctx: Context, d: LocalDate, l: Map<String, String>) {
+        val o = try { JSONObject(prefs(ctx).getString("textosGnr", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        val x = JSONObject()
+        l.forEach { (k, v) -> if (v.isNotBlank()) x.put(k, v.trim()) }
+        if (x.length() == 0) o.remove(d.toString()) else o.put(d.toString(), x)
+        prefs(ctx).edit().putString("textosGnr", o.toString()).apply()
     }
 
     /** Gratificado feito por troca: número do colega que o devia fazer (null = não é troca). */
@@ -264,7 +286,8 @@ object Alertas {
         val t = lerTurno(ctx, d)
         val folgaSeq = t == null && Folgas.eFolga(d, Folgas.ler(p.getString("segundasFolga", null)))
         val ex = extras(ctx, d)
-        if (t == null && !folgaSeq && ex.isEmpty()) return null
+        val notas = textos(ctx, d)
+        if (t == null && !folgaSeq && ex.isEmpty() && notas.isEmpty()) return null
         val linhas = mutableListOf<String>()
         val horas = if (t?.trabalha == true) " das ${h(t.entrada)} às ${h(t.saida, saida = true)}" else ""
         val n = t?.let { numeroTurno(it.codigo) }
@@ -304,7 +327,9 @@ object Alertas {
                 (if (local.isNotBlank()) " em $local" else "") +
                 (cols.filter { it != numero }.takeIf { it.isNotEmpty() }?.let { c -> " (com " + juntar(c.map { nomeDoNumero(ctx, it) }) + ")" } ?: "") +
                 (if (tipo == "Gratificado") trocaGratificado(ctx, d)?.let { " ⇄ troca com ${nomeDoNumero(ctx, it)}" } ?: "" else "")
+            notas[tipo]?.let { linhas += "📝 $it" }
         }
+        notas[TEXTO_DIA]?.let { linhas += "📝 $it" }
         trocaDoDia(ctx, d)?.let { com -> linhas += "🔁 Troca com $com" }
         return tituloDia(d) to linhas.joinToString("\n")
     }
