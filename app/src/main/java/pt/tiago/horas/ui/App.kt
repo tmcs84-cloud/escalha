@@ -358,6 +358,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
     var mudarValor by remember { mutableStateOf(false) }
     var mudarFolgas by remember { mutableStateOf(false) }
     var imprimirFolgas by remember { mutableStateOf(false) }
+    var verCalendarios by remember { mutableStateOf(false) }
     var marcarFerias by remember { mutableStateOf(false) }
     var verFeriados by remember { mutableStateOf(false) }
     var mudarNumero by remember { mutableStateOf(false) }
@@ -433,6 +434,9 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                         DropdownMenuItem(text = { Text("Folgas: mudar a sequência") },
                             leadingIcon = { Icon(Icons.Filled.EventBusy, null) },
                             onClick = { menu = false; mudarFolgas = true })
+                        DropdownMenuItem(text = { Text("Google Calendar: importar notas") },
+                            leadingIcon = { Icon(Icons.Filled.Sync, null) },
+                            onClick = { menu = false; verCalendarios = true })
                         DropdownMenuItem(text = { Text("Imprimir ou guardar as folgas do ano") },
                             leadingIcon = { Icon(Icons.Filled.Print, null) },
                             onClick = { menu = false; imprimirFolgas = true })
@@ -628,6 +632,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
         )
     }
     if (mudarFolgas) DialogoFolgas(vm) { mudarFolgas = false }
+    if (verCalendarios) DialogoCalendarios(vm) { verCalendarios = false }
     // Em dezembro propõe logo o ano seguinte.
     if (imprimirFolgas) DialogoImprimirFolgas(vm, LocalDate.now().plusMonths(1).year) { imprimirFolgas = false }
     if (marcarFerias) DialogoFerias(vm) { marcarFerias = false }
@@ -1770,6 +1775,74 @@ private fun DialogoEscala(vm: AppViewModel, escala: Escala) {
     )
 }
 
+/* ---------------- Google Calendar: que calendários entram e para onde vão as notas ---------------- */
+
+@Composable
+private fun DialogoCalendarios(vm: AppViewModel, fechar: () -> Unit) {
+    val ctx = LocalContext.current
+    var perm by remember { mutableStateOf(Calendario.temPermissao(ctx)) }
+    val pedir = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        perm = Calendario.temPermissao(ctx); if (perm) vm.recarregarNotasCal()
+    }
+    if (!perm) {
+        AlertDialog(
+            onDismissRequest = fechar,
+            title = { Text("Google Calendar") },
+            text = { Text("A app precisa de acesso ao calendário para trazer e guardar as notas. Se o pedido não aparecer, " +
+                    "liga a permissão Calendário nas definições do telemóvel, em Aplicações.") },
+            confirmButton = { TextButton(onClick = {
+                pedir.launch(arrayOf(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR))
+            }) { Text("Dar acesso") } },
+            dismissButton = { TextButton(onClick = fechar) { Text("Fechar") } }
+        )
+        return
+    }
+    val cals = remember { Calendario.todos(ctx) }
+    var ler by remember { mutableStateOf(Calendario.escolhidos(ctx)) }
+    var destino by remember { mutableStateOf(Calendario.calendarioId(ctx)) }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = { Text("Google Calendar") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (cals.isEmpty()) Text("Não encontrei nenhuma conta Google com calendário neste telemóvel.")
+                else {
+                    Text("Trazer para a app", fontWeight = FontWeight.Bold)
+                    cals.groupBy { it.conta }.forEach { (conta, lista) ->
+                        Text(conta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        lista.forEach { k ->
+                            val fixo = k.id == destino
+                            Row(Modifier.fillMaxWidth().clickable(enabled = !fixo) { ler = if (k.id in ler) ler - k.id else ler + k.id },
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(k.id in ler || fixo, { v -> ler = if (v) ler + k.id else ler - k.id }, enabled = !fixo)
+                                Text(k.nome + if (k.podeEscrever) "" else " (só leitura)")
+                            }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    Text("Guardar as notas novas em", fontWeight = FontWeight.Bold)
+                    cals.filter { it.podeEscrever }.forEach { k ->
+                        Row(Modifier.fillMaxWidth().clickable { destino = k.id }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(k.id == destino, { destino = k.id })
+                            Column {
+                                Text(k.nome)
+                                if (k.nome != k.conta) Text(k.conta, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Text("Entram os eventos dos últimos 5 anos e dos próximos 3. Depois fica ligado: o que mudares num lado muda no outro.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = cals.isNotEmpty(), onClick = {
+            vm.importarCalendarios(ler + setOfNotNull(destino), destino); fechar()
+        }) { Text("Importar") } },
+        dismissButton = { TextButton(onClick = fechar) { Text("Fechar") } }
+    )
+}
+
 /* ---------------- imprimir ou guardar o calendário anual das folgas ---------------- */
 
 @Composable
@@ -2325,18 +2398,18 @@ private fun CaixaNota(vm: AppViewModel, n: NotaCal, fechar: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(CorNota).padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.EditNote, null, tint = Color.White, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-        Text(when { n.id == 0L -> "Nota nova"; !n.daApp -> "Do Google Calendar"; else -> "Nota no calendário" }, color = Color.White,
+        Text(when { n.id == 0L -> "Nota nova"; !n.daApp -> "Do Google Calendar"; else -> "Nota no calendário" } + (if (n.calendario.isNotBlank()) " · ${n.calendario}" else ""), color = Color.White,
             fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        if (!n.repete) IconButton(onClick = { if (n.id > 0) confirmar = true else fechar() }, modifier = Modifier.size(36.dp)) {
+        if (!n.repete && !n.soLer) IconButton(onClick = { if (n.id > 0) confirmar = true else fechar() }, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Filled.Delete, "Apagar nota", tint = Color.White)
         }
     }
     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (n.repete) {
+        if (n.repete || n.soLer) {
             // Eventos que se repetem: mostram-se, mas mudam-se no Google Calendar (para não estragar a série).
             Text(n.texto, style = MaterialTheme.typography.bodyLarge)
             n.hora?.let { Text("Às %02d:%02d".format(it.hour, it.minute), style = MaterialTheme.typography.bodyMedium) }
-            Text("Evento que se repete: muda-o no Google Calendar.", style = MaterialTheme.typography.bodySmall,
+            Text(if (n.soLer) "Calendário só de leitura: não se muda na app." else "Evento que se repete: muda-o no Google Calendar.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Column
         }

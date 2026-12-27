@@ -614,11 +614,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val l = withContext(Dispatchers.IO) {
                     // Primeiro apaga os eventos já passados marcados para apagar sozinhos.
                     Calendario.limparPassados(getApplication())
-                    Calendario.ler(getApplication(), hoje.minusYears(1), hoje.plusYears(1))
+                    Calendario.ler(getApplication(), hoje.minusYears(5), hoje.plusYears(3))
                 }
                 notasCal = l.groupBy { it.data.toString() }
                 // A app também dá os alarmes das notas, com o seu próprio som.
-                withContext(Dispatchers.IO) { AlarmesNotas.reagendar(getApplication(), l) }
+                withContext(Dispatchers.IO) { // Só o próximo ano: o Android limita quantos alarmes uma app pode ter marcados.
+                    AlarmesNotas.reagendar(getApplication(), l.filter { !it.data.isBefore(hoje.minusDays(1)) && !it.data.isAfter(hoje.plusYears(1)) }) }
             } catch (e: Exception) {
                 erro = "Calendário: ${e.message ?: e.javaClass.simpleName}"
             }
@@ -642,6 +643,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             getApplication<Application>().contentResolver.registerContentObserver(
                 android.provider.CalendarContract.Events.CONTENT_URI, true, observadorCal)
         } catch (_: Exception) {}
+    }
+
+    /** Guarda a escolha dos calendários, sincroniza com o Google e traz tudo para a app. */
+    fun importarCalendarios(ler: Set<Long>, destino: Long?) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    Calendario.escolher(getApplication(), ler, destino)
+                    Calendario.sincronizar(getApplication())
+                }
+                // O que ainda vier do Google entra sozinho (observadorCal), à medida que o telemóvel o recebe.
+                aviso = "A sincronizar com o Google Calendar. As notas vão aparecendo nos dias."
+            } catch (e: Exception) {
+                erro = "Calendário: ${e.message ?: e.javaClass.simpleName}"
+            }
+            recarregarNotasCal()
+        }
     }
 
     fun guardarNotaCal(n: NotaCal) {
