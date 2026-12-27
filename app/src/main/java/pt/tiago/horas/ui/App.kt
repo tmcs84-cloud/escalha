@@ -1878,7 +1878,7 @@ private fun DialogoImprimirFolgas(vm: AppViewModel, anoInicial: Int, fechar: () 
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     IconButton(onClick = { ano++ }) { Icon(Icons.Filled.ChevronRight, "Ano seguinte") }
                 }
-                Text("Os 12 meses numa folha A4, com as folgas, as férias e os feriados.", style = MaterialTheme.typography.bodySmall)
+                Text("Os 12 meses numa folha A4 na vertical, com as folgas, as férias e os feriados.", style = MaterialTheme.typography.bodySmall)
                 if (ano <= 2026) Text("Antes de dezembro de 2026 a app não tem a sequência das folgas.",
                     style = MaterialTheme.typography.bodySmall, color = CorPorPagar)
                 Button(onClick = {

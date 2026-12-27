@@ -20,14 +20,14 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 /**
- * Calendário anual das folgas numa folha A4 deitada (12 meses), em PDF:
+ * Calendário anual das folgas numa folha A4 ao alto (12 meses, 3 por linha), em PDF:
  * para imprimir logo ou guardar e imprimir depois. Não leva turnos, notas nem muros.
  */
 object CalendarioPdf {
     enum class Tipo { NADA, FOLGA, FERIAS }
 
-    private const val LARGURA = 842
-    private const val ALTURA = 595
+    private const val LARGURA = 595
+    private const val ALTURA = 842
     private const val MARGEM = 26f
     private val MESES = listOf("Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
         "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro")
@@ -69,14 +69,14 @@ object CalendarioPdf {
         if (numero.isNotBlank()) texto("N.º $numero", LARGURA - MARGEM, 42f, 13f, COR_LEVE, alinhar = Paint.Align.RIGHT)
 
         val espaco = 14f
-        val largMes = (LARGURA - 2 * MARGEM - 3 * espaco) / 4
+        val largMes = (LARGURA - 2 * MARGEM - 2 * espaco) / 3
         val largDia = largMes / 7
-        val altDia = 19f
+        val altDia = 22f
         var folgas = 0
         var ferias = 0
         for (m in 1..12) {
-            val x0 = MARGEM + ((m - 1) % 4) * (largMes + espaco)
-            val y0 = 58f + ((m - 1) / 4) * 156f
+            val x0 = MARGEM + ((m - 1) % 3) * (largMes + espaco)
+            val y0 = 60f + ((m - 1) / 3) * 176f
             texto(MESES[m - 1], x0 + 2f, y0 + 11f, 11.5f, forte = true)
             for (i in 0..6) texto(DIAS[i], x0 + largDia * (i + 0.5f), y0 + 23f, 7.5f, COR_LEVE, i >= 5, Paint.Align.CENTER)
             val mes = YearMonth.of(ano, m)
@@ -104,7 +104,7 @@ object CalendarioPdf {
 
         // Legenda, com o total de dias.
         var x = MARGEM
-        val yL = 538f
+        val yL = 776f
         fun item(t: String, cor: Int?, contorno: Boolean = false) {
             val q = RectF(x, yL - 8.5f, x + 11f, yL + 1.5f)
             if (cor != null) { fundo.color = cor; c.drawRoundRect(q, 2f, 2f, fundo) }
@@ -118,7 +118,7 @@ object CalendarioPdf {
         item("Feriado", null, true)
 
         // Feriados por extenso, partidos em linhas.
-        var y = 553f
+        var y = 792f
         var atual = ""
         letra.textSize = 7.5f; letra.typeface = normal
         for ((d, nome) in feriados.toSortedMap()) {
@@ -152,6 +152,6 @@ object CalendarioPdf {
             }
         }
         pm.print("Folgas $ano", adaptador, PrintAttributes.Builder()
-            .setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape()).build())
+            .setMediaSize(PrintAttributes.MediaSize.ISO_A4.asPortrait()).build())
     }
 }
