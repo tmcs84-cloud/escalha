@@ -357,6 +357,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var mudarValor by remember { mutableStateOf(false) }
     var mudarFolgas by remember { mutableStateOf(false) }
+    var imprimirFolgas by remember { mutableStateOf(false) }
     var marcarFerias by remember { mutableStateOf(false) }
     var verFeriados by remember { mutableStateOf(false) }
     var mudarNumero by remember { mutableStateOf(false) }
@@ -432,6 +433,9 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                         DropdownMenuItem(text = { Text("Folgas: mudar a sequência") },
                             leadingIcon = { Icon(Icons.Filled.EventBusy, null) },
                             onClick = { menu = false; mudarFolgas = true })
+                        DropdownMenuItem(text = { Text("Imprimir ou guardar as folgas do ano") },
+                            leadingIcon = { Icon(Icons.Filled.Print, null) },
+                            onClick = { menu = false; imprimirFolgas = true })
                         if (vm.turnos.values.any { YearMonth.from(it.data) == vm.mes && it.codigo != FERIAS && it.codigo != FOLGA_EXTRA })
                             DropdownMenuItem(text = { Text("Apagar a escala deste mês") },
                                 leadingIcon = { Icon(Icons.Filled.DeleteSweep, null) },
@@ -624,6 +628,8 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
         )
     }
     if (mudarFolgas) DialogoFolgas(vm) { mudarFolgas = false }
+    // Em dezembro propõe logo o ano seguinte.
+    if (imprimirFolgas) DialogoImprimirFolgas(vm, LocalDate.now().plusMonths(1).year) { imprimirFolgas = false }
     if (marcarFerias) DialogoFerias(vm) { marcarFerias = false }
     if (verFeriados) DialogoFeriados(vm, vm.mes.year) { verFeriados = false }
     if (mudarNumero) {
@@ -854,6 +860,11 @@ private fun VistaAno(vm: AppViewModel, abrirMes: (YearMonth) -> Unit) {
             IconButton(onClick = { ano++ }) { Icon(Icons.Filled.ChevronRight, "Ano seguinte") }
         }
         Legenda()
+        var imprimir by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { imprimir = true }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Print, null); Spacer(Modifier.width(8.dp)); Text("Imprimir ou guardar as folgas")
+        }
+        if (imprimir) DialogoImprimirFolgas(vm, ano) { imprimir = false }
         for (linha in 0 until 6) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (c in 0 until 2) {
@@ -1756,6 +1767,62 @@ private fun DialogoEscala(vm: AppViewModel, escala: Escala) {
             }) { Text("Guardar escala") }
         },
         dismissButton = { TextButton(onClick = { vm.fecharEscala() }) { Text("Cancelar") } }
+    )
+}
+
+/* ---------------- imprimir ou guardar o calendário anual das folgas ---------------- */
+
+@Composable
+private fun DialogoImprimirFolgas(vm: AppViewModel, anoInicial: Int, fechar: () -> Unit) {
+    val ctx = LocalContext.current
+    var ano by remember { mutableStateOf(anoInicial) }
+    fun pdf(): ByteArray = CalendarioPdf.criar(ano, vm.numeroEscala, { d ->
+        when {
+            vm.turno(d)?.eFerias == true -> CalendarioPdf.Tipo.FERIAS
+            vm.eFolga(d) -> CalendarioPdf.Tipo.FOLGA
+            else -> CalendarioPdf.Tipo.NADA
+        }
+    }, Feriados.doAno(ano))
+    val guardar = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            try {
+                (ctx.contentResolver.openOutputStream(uri) ?: throw Exception("não consegui abrir o ficheiro")).use { it.write(pdf()) }
+                Toast.makeText(ctx, "Calendário das folgas de $ano guardado.", Toast.LENGTH_LONG).show()
+                fechar()
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "Não consegui guardar: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = { Text("Calendário das folgas") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { ano-- }) { Icon(Icons.Filled.ChevronLeft, "Ano anterior") }
+                    Text("$ano", Modifier.weight(1f), textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = { ano++ }) { Icon(Icons.Filled.ChevronRight, "Ano seguinte") }
+                }
+                Text("Os 12 meses numa folha A4, com as folgas, as férias e os feriados.", style = MaterialTheme.typography.bodySmall)
+                if (ano <= 2026) Text("Antes de dezembro de 2026 a app não tem a sequência das folgas.",
+                    style = MaterialTheme.typography.bodySmall, color = CorPorPagar)
+                Button(onClick = {
+                    try { CalendarioPdf.imprimir(ctx, ano, pdf()); fechar() }
+                    catch (e: Exception) { Toast.makeText(ctx, "Não consegui imprimir: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show() }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Print, null); Spacer(Modifier.width(8.dp)); Text("Imprimir agora")
+                }
+                OutlinedButton(onClick = {
+                    try { guardar.launch(CalendarioPdf.nomeFicheiro(ano)) }
+                    catch (_: ActivityNotFoundException) { Toast.makeText(ctx, "Este telemóvel não deixa escolher onde guardar.", Toast.LENGTH_LONG).show() }
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Save, null); Spacer(Modifier.width(8.dp)); Text("Guardar PDF para depois")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = fechar) { Text("Fechar") } }
     )
 }
 
