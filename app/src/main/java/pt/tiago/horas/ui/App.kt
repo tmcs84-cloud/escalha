@@ -1312,7 +1312,12 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
             title = {
                 val semana = d.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.forLanguageTag("pt-PT"))
                     .replaceFirstChar { it.uppercase() }
+                // Dentro de uma caixa amarela com os limites a preto, para se ver bem.
                 Text("$semana ${"%02d/%02d/%d".format(d.dayOfMonth, d.monthValue, d.year)}",
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFEB3B))
+                        .border(2.dp, Color.Black, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    color = Color.Black, fontSize = 17.sp,
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             },
