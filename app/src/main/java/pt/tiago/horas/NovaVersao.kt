@@ -84,7 +84,7 @@ object NovaVersao {
         ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CANAL, "Nova versão da app", NotificationManager.IMPORTANCE_HIGH))
         val app = ctx.getString(R.string.app_name)
-        val corpo = (if (texto.isBlank()) "" else "$texto\n") +
+        val corpo = (if (texto.isBlank()) "" else "O que mudou:\n$texto\n\n") +
             "Carrega em \"Instalar\", abre o ficheiro descarregado e instala por cima, sem desinstalar a antiga."
         val instalar = PendingIntent.getActivity(ctx, ID,
             Intent(Intent.ACTION_VIEW, Uri.parse(APK)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

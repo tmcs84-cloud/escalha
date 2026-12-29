@@ -13,6 +13,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import pt.tiago.horas.ui.App
+import pt.tiago.horas.ui.NovidadesDialogo
 import pt.tiago.horas.ui.Tema
 
 class MainActivity : ComponentActivity() {
@@ -22,7 +23,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { Tema { App(vm) } }
+        setContent { Tema { App(vm); NovidadesDialogo() } }
         if (savedInstanceState == null) receber(intent)
         // Alertas da escala: pede para mostrar notificações e marca o das 18h.
         if (Build.VERSION.SDK_INT >= 33 &&
