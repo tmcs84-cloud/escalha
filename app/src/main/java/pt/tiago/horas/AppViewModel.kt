@@ -947,8 +947,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             meu.codigo == FERIAS -> pdf.filter { eFeriasCod(it.second) }.sortedBy { it.first }.map { "${it.second}: ${it.first}" }.ifEmpty { null }
             else -> colegasLinhasPrevia(d, meu, trocaCom)
         }
-        val grat = if ("Gratificado" in extras) gratificadosDoDia(d).flatMap { (onde, ms) -> ms.map { "Grat. $onde: $it" } } else emptyList()
+        val grat = if ("Gratificado" in extras) linhasGratificado(d) else emptyList()
         return if (base == null && grat.isEmpty()) null else (base ?: emptyList()) + grat
+    }
+
+    /**
+     * O meu gratificado numa só linha: eu primeiro (com o meu número) e depois quem está comigo,
+     * ex.: "Grat. 14:00–18:00 · LOCAL: Santos 921 + Santos 918".
+     * Se eu não estiver em nenhum, uma linha por cada gratificado desse dia.
+     */
+    private fun linhasGratificado(d: LocalDate): List<String> {
+        val todos = gratificadosDoDia(d)
+        return todos.filter { "eu" in it.second }.ifEmpty { todos }.map { (onde, ms) ->
+            val nomes = ms.distinct().sortedBy { it != "eu" }.map { if (it == "eu") nomeDoNumero(numeroEscala.trim()) else it }
+            "Grat. $onde" + if (nomes.isEmpty()) "" else ": " + nomes.joinToString(" + ")
+        }
     }
 
     fun colegasLinhasPrevia(d: LocalDate, meu: DiaEscala?, trocaCom: String?) =

@@ -2168,7 +2168,7 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                             if (escolhivel) Text("Trocar", color = CorServico, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                         }
                     }
-                    if (podeTrocar && linhas.any { !it.endsWith(": eu") && it.substringBefore(":").trim() != doPdf })
+                    if (podeTrocar && linhas.any { !it.endsWith(": eu") && !it.startsWith("Grat.") && it.substringBefore(":").trim() != doPdf })
                         Text("Para trocar, carrega no nome do colega.", style = MaterialTheme.typography.bodySmall, color = Color(0xFF5D4037))
                 }
             }
