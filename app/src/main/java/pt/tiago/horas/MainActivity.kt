@@ -31,6 +31,8 @@ class MainActivity : ComponentActivity() {
         Alertas.agendar(this)
         Tarefas.reagendar(this)
         AvisoMuros.reagendar(this)
+        NovaVersao.agendar(this)
+        if (savedInstanceState == null) NovaVersao.verificarJa(this)
         pedirBateria()
     }
 

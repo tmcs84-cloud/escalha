@@ -471,6 +471,10 @@ object Alertas {
  */
 class AlertaReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        try {
+            if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) NovaVersao.atualizada(ctx)
+            NovaVersao.agendar(ctx)
+        } catch (_: Exception) {}
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> { try { Calendario.limparPassados(ctx) } catch (_: Exception) {} }
             Alertas.LIMPAR -> { try { Calendario.limparPassados(ctx) } catch (_: Exception) {} }
