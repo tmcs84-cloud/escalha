@@ -3268,12 +3268,16 @@ private fun DialogoHorarioTurno(vm: AppViewModel, cod: String, fechar: () -> Uni
 }
 
 
-/** Calendários de escolher datas com a semana de segunda a domingo (como em Portugal), seja qual for a língua do telemóvel. */
+/**
+ * Calendários de escolher datas com a semana de segunda a domingo, seja qual for a língua do telemóvel.
+ * NÃO usar pt-PT: nos dados regionais do Android a semana de Portugal começa ao domingo.
+ * O português da Suíça tem os mesmos nomes e formato das datas, mas começa à segunda.
+ */
 @Composable
 private fun SemanaSegunda(conteudo: @Composable () -> Unit) {
     val base = androidx.compose.ui.platform.LocalConfiguration.current
     val pt = remember(base) {
-        android.content.res.Configuration(base).apply { setLocale(java.util.Locale("pt", "PT")) }
+        android.content.res.Configuration(base).apply { setLocale(java.util.Locale("pt", "CH")) }
     }
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides pt) { conteudo() }
 }

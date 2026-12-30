@@ -32,6 +32,7 @@ private val NOVIDADES = listOf(
     49 to "A app avisa quando houver uma versão nova e mostra o resumo das alterações.",
     50 to (if (COLEGAS) "A previsão do tempo volta a aparecer dentro de cada dia. Toca na imagem para a ver em ecrã inteiro."
         else "A previsão do tempo em ecrã inteiro já não fica cortada no fundo."),
+    51 to "Ao escolher uma data, a semana começa à segunda-feira, como nos outros calendários da app.",
 )
 
 @Composable
