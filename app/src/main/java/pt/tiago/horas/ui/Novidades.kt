@@ -30,6 +30,8 @@ private val NOVIDADES = listOf(
     47 to "A data do dia aparece numa caixa amarela.",
     48 to "O gratificado aparece numa só linha: tu primeiro e depois quem está contigo.",
     49 to "A app avisa quando houver uma versão nova e mostra o resumo das alterações.",
+    50 to (if (COLEGAS) "A previsão do tempo volta a aparecer dentro de cada dia. Toca na imagem para a ver em ecrã inteiro."
+        else "A previsão do tempo em ecrã inteiro já não fica cortada no fundo."),
 )
 
 @Composable

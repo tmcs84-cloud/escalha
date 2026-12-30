@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -1305,6 +1306,8 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
 
     // Deslizar o dedo para a esquerda/direita: passa ao dia seguinte/anterior.
     var arrasto by remember(inicial) { mutableStateOf(0f) }
+    // Previsão do tempo em ecrã inteiro: fica por cima deste ecrã (null = fechada).
+    val ecraCheio = remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
     val limiteArrasto = with(androidx.compose.ui.platform.LocalDensity.current) { 90.dp.toPx() }
     Scaffold(topBar = {
         CenterAlignedTopAppBar(
@@ -1372,7 +1375,7 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
                 }
             }
             CartaoGnr(vm, d)
-            if (!COLEGAS) PrevisaoDoDia(vm, d)
+            PrevisaoDoDia(vm, d, ecraCheio)
 
             if (!COLEGAS) Quadro("Muros", "horas pagas", Icons.Filled.Construction, Petroleo, apagar = {
                 if (inicial.row > 0) vm.apagarHoras(inicial.data, notas.trim())
@@ -1555,6 +1558,7 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
             dismissButton = { TextButton(onClick = { confirmarApagar = false }) { Text("Cancelar") } }
         )
     }
+    ecraCheio.value?.invoke()
 }
 
 @Composable
@@ -2965,7 +2969,7 @@ private fun DialogoQuadrado(vm: AppViewModel, i: Int, fechar: () -> Unit) {
 
 /** Imagem da previsão do tempo do dia inteiro (igual às imagens das 6h e das 18h). Toca para ver maior. */
 @Composable
-private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate) {
+private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate, ecraCheio: MutableState<(@Composable () -> Unit)?>) {
     val ctx = LocalContext.current
     // Aparece o dia todo (com ou sem serviço), até à meia-noite ou até ao fim do serviço, se for mais tarde.
     val fim = remember(d) { pt.tiago.horas.Previsao.fimJanela(ctx, d) }
@@ -3008,9 +3012,10 @@ private fun PrevisaoDoDia(vm: AppViewModel, d: LocalDate) {
     androidx.compose.foundation.Image(imagem, "Previsão do tempo",
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { grande = true }.then(barra),
         contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
-    if (grande) androidx.compose.ui.window.Dialog(onDismissRequest = { grande = false },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        ImagemComZoom(imagem, barra) { grande = false }
+    // Não usa uma janela à parte (Dialog): no Android 15 ficava descaída e cortava o fundo da imagem.
+    DisposableEffect(grande, imagem) {
+        ecraCheio.value = if (grande) { { ImagemComZoom(imagem, barraAgora(blocos)) { grande = false } } } else null
+        onDispose { ecraCheio.value = null }
     }
 }
 
@@ -3027,57 +3032,70 @@ private fun barraAgora(blocos: List<pt.tiago.horas.Previsao.Bloco>): Modifier {
 }
 
 /**
- * Imagem em ecrã inteiro com zoom: dois dedos para aumentar/diminuir, um dedo para mexer,
+ * Imagem em ecrã inteiro com zoom: dois dedos para aumentar/diminuir (até caber toda), um dedo para mexer,
  * toque duplo para aumentar ali (ou voltar ao tamanho normal). Fecha no ✕ ou no botão de voltar.
+ * A imagem fica entre a barra de cima e os botões do telemóvel, sem nada por cima dela.
  */
 @Composable
 private fun ImagemComZoom(imagem: androidx.compose.ui.graphics.ImageBitmap, barra: Modifier, fechar: () -> Unit) {
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
-        val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
-        val ih = bw * imagem.height / imagem.width   // altura da imagem com a largura do ecrã
-        var s by remember { mutableStateOf(1f) }
-        var tx by remember { mutableStateOf(0f) }
-        var ty by remember { mutableStateOf(if (ih < bh) (bh - ih) / 2 else 0f) }
-        // Não deixa a imagem sair do ecrã (se for mais pequena que o ecrã, fica ao centro).
-        fun limitar() {
-            val cw = bw * s; val ch = ih * s
-            tx = if (cw <= bw) (bw - cw) / 2 else tx.coerceIn(bw - cw, 0f)
-            ty = if (ch <= bh) (bh - ch) / 2 else ty.coerceIn(bh - ch, 0f)
-        }
-        fun zoom(cx: Float, cy: Float, nova: Float) {
-            val n = nova.coerceIn(1f, 6f); val f = n / s
-            tx = cx - (cx - tx) * f; ty = cy - (cy - ty) * f; s = n
-            limitar()
-        }
-        val dens = androidx.compose.ui.platform.LocalDensity.current
-        Box(Modifier.fillMaxSize()
-            .pointerInput(Unit) {
-                detectTransformGestures { c, pan, z, _ ->
-                    tx += pan.x; ty += pan.y
-                    zoom(c.x, c.y, s * z)
-                }
+    BackHandler { fechar() }
+    val foco = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(Unit) { foco.clearFocus() }   // fecha o teclado, se estiver aberto
+    val margens = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .pointerInput(Unit) { detectTapGestures { } }) {   // os toques não passam para o ecrã de trás
+        Row(Modifier.fillMaxWidth().background(Petroleo)
+            .windowInsetsPadding(margens.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Previsão do tempo", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("Um dedo para andar · dois dedos para zoom", color = Color.White, fontSize = 12.sp)
             }
-            .pointerInput(Unit) {
-                detectTapGestures(onDoubleTap = { p ->
-                    if (s > 1.05f) zoom(p.x, p.y, 1f) else zoom(p.x, p.y, 2.5f)
-                })
-            }) {
-            androidx.compose.foundation.Image(imagem, "Previsão do tempo",
-                Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
-                    .requiredSize(with(dens) { bw.toDp() }, with(dens) { ih.toDp() })
-                    .graphicsLayer {
-                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                        scaleX = s; scaleY = s; translationX = tx; translationY = ty
-                    }.then(barra),
-                contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+            IconButton(onClick = fechar) { Icon(Icons.Filled.Close, "Fechar", tint = Color.White) }
         }
-        IconButton(onClick = fechar, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
-            .clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))) {
-            Icon(Icons.Filled.Close, "Fechar", tint = androidx.compose.ui.graphics.Color.White)
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)
+            .windowInsetsPadding(margens.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .clipToBounds()) {
+            val bw = constraints.maxWidth.toFloat(); val bh = constraints.maxHeight.toFloat()
+            val ih = bw * imagem.height / imagem.width   // altura da imagem com a largura do ecrã
+            val minimo = (bh / ih).coerceIn(0.2f, 1f)    // com este tamanho vê-se a imagem toda
+            var s by remember(bw, bh) { mutableStateOf(1f) }
+            var tx by remember(bw, bh) { mutableStateOf(0f) }
+            var ty by remember(bw, bh) { mutableStateOf(if (ih < bh) (bh - ih) / 2 else 0f) }
+            // Não deixa a imagem sair do ecrã (se for mais pequena que o ecrã, fica ao centro).
+            fun limitar() {
+                val cw = bw * s; val ch = ih * s
+                tx = if (cw <= bw) (bw - cw) / 2 else tx.coerceIn(bw - cw, 0f)
+                ty = if (ch <= bh) (bh - ch) / 2 else ty.coerceIn(bh - ch, 0f)
+            }
+            fun zoom(cx: Float, cy: Float, nova: Float) {
+                val n = nova.coerceIn(minimo, 6f); val f = n / s
+                tx = cx - (cx - tx) * f; ty = cy - (cy - ty) * f; s = n
+                limitar()
+            }
+            val dens = androidx.compose.ui.platform.LocalDensity.current
+            Box(Modifier.fillMaxSize()
+                .pointerInput(bw, bh, ih) {
+                    detectTransformGestures { c, pan, z, _ ->
+                        tx += pan.x; ty += pan.y
+                        zoom(c.x, c.y, s * z)
+                    }
+                }
+                .pointerInput(bw, bh, ih) {
+                    detectTapGestures(onDoubleTap = { p ->
+                        if (s > 1.05f || s < 0.95f) zoom(p.x, p.y, 1f) else zoom(p.x, p.y, 2.5f)
+                    })
+                }) {
+                androidx.compose.foundation.Image(imagem, "Previsão do tempo",
+                    Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
+                        .requiredSize(with(dens) { bw.toDp() }, with(dens) { ih.toDp() })
+                        .graphicsLayer {
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                            scaleX = s; scaleY = s; translationX = tx; translationY = ty
+                        }.then(barra),
+                    contentScale = androidx.compose.ui.layout.ContentScale.FillBounds)
+            }
         }
-        Text("Dois dedos para aumentar · toque duplo para zoom", Modifier.align(Alignment.BottomCenter)
-            .padding(bottom = 18.dp).clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.55f))
-            .padding(horizontal = 14.dp, vertical = 6.dp), color = androidx.compose.ui.graphics.Color.White, fontSize = 13.sp)
     }
 }
 
