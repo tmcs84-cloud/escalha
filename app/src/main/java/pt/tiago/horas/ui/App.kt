@@ -361,6 +361,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
     var imprimirFolgas by remember { mutableStateOf(false) }
     var verCalendarios by remember { mutableStateOf(false) }
     var marcarFerias by remember { mutableStateOf(false) }
+    var verGanhos by remember { mutableStateOf(false) }
     var verFeriados by remember { mutableStateOf(false) }
     var mudarNumero by remember { mutableStateOf(false) }
     var confirmarPago by remember { mutableStateOf(false) }
@@ -429,6 +430,10 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                         DropdownMenuItem(text = { Text("Férias") },
                             leadingIcon = { Icon(Icons.Filled.BeachAccess, null) },
                             onClick = { menu = false; marcarFerias = true })
+                        val porGozar = vm.diasGanhos.count { it.gozado == null }
+                        DropdownMenuItem(text = { Text("Dias ganhos" + if (porGozar > 0) " ($porGozar por gozar)" else "") },
+                            leadingIcon = { Icon(Icons.Filled.EventAvailable, null) },
+                            onClick = { menu = false; verGanhos = true })
                         DropdownMenuItem(text = { Text("Feriados (${Feriados.concelho.ifBlank { "só nacionais" }})") },
                             leadingIcon = { Icon(Icons.Filled.Celebration, null) },
                             onClick = { menu = false; verFeriados = true })
@@ -637,6 +642,7 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
     // Em dezembro propõe logo o ano seguinte.
     if (imprimirFolgas) DialogoImprimirFolgas(vm, LocalDate.now().plusMonths(1).year) { imprimirFolgas = false }
     if (marcarFerias) DialogoFerias(vm) { marcarFerias = false }
+    if (verGanhos) DialogoDiasGanhos(vm) { verGanhos = false }
     if (verFeriados) DialogoFeriados(vm, vm.mes.year) { verFeriados = false }
     if (mudarNumero) {
         var num by remember { mutableStateOf(vm.numeroEscala) }
@@ -1375,6 +1381,7 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
                 }
             }
             CartaoGnr(vm, d)
+            CartaoDiaGanho(vm, d)
             PrevisaoDoDia(vm, d, ecraCheio)
 
             if (!COLEGAS) Quadro("Muros", "horas pagas", Icons.Filled.Construction, Petroleo, apagar = {
@@ -2039,6 +2046,108 @@ private fun DialogoFerias(vm: AppViewModel, fechar: () -> Unit) {
             dismissButton = { TextButton(onClick = { paraApagar = null }) { Text("Cancelar") } }
         )
     }
+}
+
+
+/* ---------------- dias extra ganhos ---------------- */
+
+/** Um dia ganho: quando o ganhei, quando o gozei e porquê. Toca para mudar. */
+@Composable
+private fun LinhaDiaGanho(g: DiaGanho, mudar: () -> Unit) {
+    val cor = if (g.gozado == null) CorTroca else CorFolga
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(cor.copy(alpha = 0.12f))
+        .border(1.dp, cor, RoundedCornerShape(10.dp)).clickable(onClick = mudar).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text("Ganho a ${DiasGanhos.data(g.ganho)}", fontWeight = FontWeight.Bold)
+        Text(g.gozado?.let { "Gozado a ${DiasGanhos.data(it)}" } ?: "Por gozar", fontWeight = FontWeight.SemiBold, color = if (g.gozado == null) CorTroca else Color.Unspecified)
+        if (g.nota.isNotBlank()) Text(g.nota, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** Menu "Dias ganhos": quantos ganhei, quantos já gozei e a lista. */
+@Composable
+private fun DialogoDiasGanhos(vm: AppViewModel, fechar: () -> Unit) {
+    var editar by remember { mutableStateOf<DiaGanho?>(null) }
+    val l = vm.diasGanhos
+    val porGozar = l.filter { it.gozado == null }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = { Text("Dias ganhos") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (l.isEmpty()) Text("Ainda não tens dias ganhos. Carrega em \"Juntar\" para pores o primeiro.")
+                else {
+                    Text("Por gozar: ${porGozar.size}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text("Ganhos: ${l.size}  ·  Gozados: ${l.size - porGozar.size}", style = MaterialTheme.typography.bodyMedium)
+                    // Primeiro os que faltam gozar.
+                    (porGozar + l.filter { it.gozado != null }).forEach { g -> LinhaDiaGanho(g) { editar = g } }
+                    Text("Toca num dia para o mudar ou apagar.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { editar = DiaGanho(System.currentTimeMillis(), LocalDate.now()) }) { Text("Juntar") } },
+        dismissButton = { TextButton(onClick = fechar) { Text("Fechar") } }
+    )
+    editar?.let { g -> DialogoEditarDiaGanho(vm, g) { editar = null } }
+}
+
+@Composable
+private fun DialogoEditarDiaGanho(vm: AppViewModel, g: DiaGanho, fechar: () -> Unit) {
+    val existe = vm.diasGanhos.any { it.id == g.id }
+    var ganho by remember(g.id) { mutableStateOf(g.ganho) }
+    var gozado by remember(g.id) { mutableStateOf(g.gozado) }
+    var nota by remember(g.id) { mutableStateOf(g.nota) }
+    var marcar by remember(g.id) { mutableStateOf(g.gozado == null || g.marcou) }
+    var apagar by remember(g.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = fechar,
+        title = { Text(if (existe) "Dia ganho" else "Novo dia ganho") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Dia em que ganhei", style = MaterialTheme.typography.labelLarge)
+                CampoData(ganho) { ganho = it }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Já tem dia para gozar", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Switch(gozado != null, { gozado = if (it) (g.gozado ?: LocalDate.now()) else null })
+                }
+                gozado?.let { dg ->
+                    Text("Dia em que gozei (ou vou gozar)", style = MaterialTheme.typography.labelLarge)
+                    CampoData(dg) { gozado = it }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Pôr esse dia como folga extra no calendário", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(marcar, { marcar = it })
+                    }
+                }
+                OutlinedTextField(nota, { nota = it }, label = { Text("Porque ganhei este dia") }, minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+                if (existe) TextButton(onClick = { apagar = true }) {
+                    Icon(Icons.Filled.Delete, null, tint = CorPorPagar); Spacer(Modifier.width(6.dp)); Text("Apagar este dia ganho", color = CorPorPagar)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.guardarDiaGanho(g.copy(ganho = ganho, gozado = gozado, nota = nota), marcar); fechar() }) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = fechar) { Text("Cancelar") } }
+    )
+    if (apagar) AlertDialog(
+        onDismissRequest = { apagar = false },
+        title = { Text("Apagar este dia ganho?") },
+        text = { Text("Ganho a ${DiasGanhos.data(g.ganho)}." + if (g.marcou) " A folga extra que pôs no calendário também sai." else "") },
+        confirmButton = { TextButton(onClick = { apagar = false; vm.apagarDiaGanho(g); fechar() }) { Text("Apagar", color = CorPorPagar) } },
+        dismissButton = { TextButton(onClick = { apagar = false }) { Text("Cancelar") } }
+    )
+}
+
+/** Dentro do dia: os dias ganhos ou gozados nesse dia, e o botão para juntar um. */
+@Composable
+private fun CartaoDiaGanho(vm: AppViewModel, d: LocalDate) {
+    var editar by remember(d) { mutableStateOf<DiaGanho?>(null) }
+    vm.diasGanhos.filter { it.ganho == d || it.gozado == d }.forEach { g -> LinhaDiaGanho(g) { editar = g } }
+    OutlinedButton(onClick = { editar = DiaGanho(System.currentTimeMillis(), d) }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Filled.EventAvailable, null); Spacer(Modifier.width(8.dp)); Text("Ganhei um dia extra neste dia")
+    }
+    editar?.let { g -> DialogoEditarDiaGanho(vm, g) { editar = null } }
 }
 
 
@@ -3304,7 +3413,7 @@ private fun DialogoCopiaDrive(vm: AppViewModel, fechar: () -> Unit) {
                     vm.copiaQuando > 0 -> "Cópia em dia. Última vez: " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "PT")).format(java.util.Date(vm.copiaQuando)) + "."
                     else -> "Ficheiro escolhido."
                 })
-                Text("Se reinstalares a app, carrega em \"Repor cópia\" e escolhe esse ficheiro: volta tudo (escala, folgas, férias, trocas, gratificados e tarefas).",
+                Text("Se reinstalares a app, carrega em \"Repor cópia\" e escolhe esse ficheiro: volta tudo (escala, folgas, férias, dias ganhos, trocas, gratificados e tarefas).",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { criar.launch("Escalha-copia.json") }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (vm.ficheiroCopia.isBlank()) "Escolher onde guardar" else "Guardar noutro ficheiro")

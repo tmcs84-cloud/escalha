@@ -382,7 +382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ---------- cópia dos dados da GNR na folha (para recuperar ao reinstalar) ---------- */
 
-    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "textosGnr", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares")
+    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "textosGnr", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares", DiasGanhos.CHAVE)
     private var aRestaurar = false
     private var copiaJob: kotlinx.coroutines.Job? = null
 
@@ -529,6 +529,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         numeroEscala = prefs.getString("numeroEscala", numeroEscala) ?: numeroEscala
         versaoExtras++
         tarefas = Tarefas.ler(getApplication())
+        diasGanhos = DiasGanhos.ler(prefs.getString(DiasGanhos.CHAVE, null))
         quadrados = lerQuadrados()
         versaoPrev++
         aRestaurar = false
@@ -1545,6 +1546,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         gravarTurnos(m)
         aviso = if (marcar) "Folga extra marcada a ${dataCurta(d)}." else "Folga extra tirada de ${dataCurta(d)}."
+    }
+
+    /** Dias extra ganhos no serviço, do mais recente para o mais antigo. */
+    var diasGanhos by mutableStateOf(DiasGanhos.ler(prefs.getString(DiasGanhos.CHAVE, null)))
+        private set
+
+    private fun gravarDiasGanhos(l: List<DiaGanho>) {
+        diasGanhos = l.sortedByDescending { it.ganho }
+        prefs.edit().putString(DiasGanhos.CHAVE, DiasGanhos.texto(diasGanhos)).apply()
+    }
+
+    /** Tira a folga extra que este registo pôs no calendário (se ainda lá estiver). */
+    private fun desmarcarGozado(g: DiaGanho) {
+        val d = g.gozado ?: return
+        if (g.marcou && turno(d)?.codigo == FOLGA_EXTRA) folgaExtra(d, false)
+    }
+
+    /** Guarda um dia ganho (novo ou mudado). Com [marcar], o dia gozado fica como folga extra no calendário. */
+    fun guardarDiaGanho(g: DiaGanho, marcar: Boolean) {
+        diasGanhos.firstOrNull { it.id == g.id }?.let { desmarcarGozado(it) }
+        var marcou = false
+        val d = g.gozado
+        // Se esse dia já é folga extra ou férias marcadas à mão, fica como está.
+        if (d != null && marcar && turno(d)?.codigo.let { it != FOLGA_EXTRA && it != FERIAS }) {
+            folgaExtra(d, true)
+            marcou = true
+        }
+        gravarDiasGanhos(diasGanhos.filter { it.id != g.id } + g.copy(nota = g.nota.trim(), marcou = marcou))
+        Alertas.agendar(getApplication())
+        aviso = "Dia ganho a ${DiasGanhos.data(g.ganho)} guardado" + (d?.let { ", gozado a ${DiasGanhos.data(it)}." } ?: ", por gozar.")
+    }
+
+    fun apagarDiaGanho(g: DiaGanho) {
+        desmarcarGozado(g)
+        gravarDiasGanhos(diasGanhos.filter { it.id != g.id })
+        Alertas.agendar(getApplication())
+        aviso = "Dia ganho a ${DiasGanhos.data(g.ganho)} apagado."
     }
 
     /** Tira a escala de um mês (as férias e folgas extra marcadas à mão ficam). */
