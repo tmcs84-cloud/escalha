@@ -728,6 +728,7 @@ private fun Calendario(vm: AppViewModel, mes: YearMonth) {
     val vazios = primeiro.dayOfWeek.value - 1
     val total = mes.lengthOfMonth()
     val semanas = (vazios + total + 6) / 7
+    val ganhos = vm.diasGanhos.map { it.ganho }.toSet()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(Modifier.fillMaxWidth()) {
@@ -749,7 +750,7 @@ private fun Calendario(vm: AppViewModel, mes: YearMonth) {
                             CelulaDia(d, vm.dia(d), vm.previsto(d) != null, d == hoje, Modifier.weight(1f), vm.eFolga(d), vm.turno(d), vm.previsto(d)?.notas?.isNotBlank() == true || vm.notaSolta(d).isNotBlank() || vm.notasCalDia(d).isNotEmpty(),
                                 vm.extras(d).joinToString("") { "+" + it.first.take(1) + if (it.first == "Gratificado" && vm.trocaGratificado(d) != null) "⇄" else "" },
                                 vm.horasPrevisto(d)?.let { (e, s) -> "${horaCurta(e)}-${horaCurta(s)}" } ?: "",
-                                troca = vm.trocaDoDia(d) != null) { vm.abrir(d) }
+                                troca = vm.trocaDoDia(d) != null, ganho = d in ganhos) { vm.abrir(d) }
                         }
                     }
                 }
@@ -765,7 +766,7 @@ private val CorTroca = Color(0xFFEF6C00)
 private val CorHoje = Color(0xFF6A1B9A)
 
 @Composable
-private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean, modifier: Modifier, folga: Boolean, turno: DiaEscala?, notaPrevista: Boolean = false, extras: String = "", prevHoras: String = "", troca: Boolean = false, abrir: () -> Unit) {
+private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean, modifier: Modifier, folga: Boolean, turno: DiaEscala?, notaPrevista: Boolean = false, extras: String = "", prevHoras: String = "", troca: Boolean = false, ganho: Boolean = false, abrir: () -> Unit) {
     // Hoje: redondo (círculo), com as mesmas cores do serviço; os outros dias em retângulo.
     val forma = if (hoje) RoundedCornerShape(percent = 50) else RoundedCornerShape(8.dp)
     val g0 = gnrDoDia(folga, turno)
@@ -826,6 +827,12 @@ private fun CelulaDia(d: LocalDate, dia: Dia?, previsto: Boolean, hoje: Boolean,
             .padding(1.dp).clip(CircleShape).background(CorNota).clickable(onClick = abrir),
         contentAlignment = Alignment.Center
     ) { Icon(Icons.Filled.Edit, "Tem nota", tint = Color.White, modifier = Modifier.size(10.dp)) }
+    // Estrela turquesa: neste dia ganhei um dia extra.
+    if (ganho) Box(
+        Modifier.align(Alignment.TopStart).padding(1.dp).size(18.dp).clip(CircleShape).background(Color.White)
+            .padding(1.dp).clip(CircleShape).background(CorGanho).clickable(onClick = abrir),
+        contentAlignment = Alignment.Center
+    ) { Icon(Icons.Filled.Star, "Ganhei um dia extra", tint = CorGanhoTexto, modifier = Modifier.size(13.dp)) }
     }
 }
 
@@ -898,6 +905,7 @@ private fun MiniMes(vm: AppViewModel, mes: YearMonth, modifier: Modifier, abrir:
     val total = mes.lengthOfMonth()
     val semanas = (vazios + total + 6) / 7
     val t = totais(vm.diasDoMes(mes))
+    val ganhos = vm.diasGanhos.map { it.ganho }.toSet()
     Card(modifier.clickable(onClick = abrir)) {
         Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(mesTxt(mes.atDay(1)).substringBefore(" ").replaceFirstChar { it.uppercase() },
@@ -928,6 +936,7 @@ private fun MiniMes(vm: AppViewModel, mes: YearMonth, modifier: Modifier, abrir:
                             }
                             var m = Modifier.weight(1f).height(22.dp).clip(forma)
                             if (d == hoje) m = m.border(2.dp, CorHoje, forma)
+                            else if (d in ganhos) m = m.border(2.5.dp, CorGanho, forma)
                             Column(m) {
                                 // Em cima a GNR (cor do dia), em baixo uma faixa com a cor dos muros.
                                 val fds = fimDeSemana(d) && g.fundo == Color.Transparent
@@ -1093,6 +1102,7 @@ private fun Legenda() {
             Item("Serviço") { Quadrado(CorServico) }
             Item("Folga") { Quadrado(CorFolga) }
             Item("Férias") { Quadrado(CorFerias) }
+            Item("Dia ganho") { Icon(Icons.Filled.Star, null, tint = CorGanho, modifier = Modifier.size(16.dp)) }
         }
         if (!COLEGAS) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             Text("Muros", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -1380,8 +1390,9 @@ private fun EditorDia(vm: AppViewModel, inicial: Dia) {
                         color = Color(0xFF5D2A00), fontWeight = FontWeight.SemiBold)
                 }
             }
+            AvisoDiaGanho(vm, d)
             CartaoGnr(vm, d)
-            CartaoDiaGanho(vm, d)
+            BotoesDiaGanho(vm, d)
             PrevisaoDoDia(vm, d, ecraCheio)
 
             if (!COLEGAS) Quadro("Muros", "horas pagas", Icons.Filled.Construction, Petroleo, apagar = {
@@ -2077,7 +2088,7 @@ private fun DialogoDiasGanhos(vm: AppViewModel, fechar: () -> Unit) {
                 if (l.isEmpty()) Text("Ainda não tens dias ganhos. Carrega em \"Juntar\" para pores o primeiro.")
                 else {
                     Text("Por gozar: ${porGozar.size}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Text("Ganhos: ${l.size}  ·  Gozados: ${l.size - porGozar.size}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Ganhei: ${l.size}  ·  Gozei: ${l.size - porGozar.size}", style = MaterialTheme.typography.bodyMedium)
                     // Primeiro os que faltam gozar.
                     (porGozar + l.filter { it.gozado != null }).forEach { g -> LinhaDiaGanho(g) { editar = g } }
                     Text("Toca num dia para o mudar ou apagar.", style = MaterialTheme.typography.bodySmall)
@@ -2139,15 +2150,44 @@ private fun DialogoEditarDiaGanho(vm: AppViewModel, g: DiaGanho, fechar: () -> U
     )
 }
 
-/** Dentro do dia: os dias ganhos ou gozados nesse dia, e o botão para juntar um. */
+/** No cimo do dia, numa caixa turquesa: ganhei (ou gozo) um dia extra neste dia. Toca para mudar. */
 @Composable
-private fun CartaoDiaGanho(vm: AppViewModel, d: LocalDate) {
+private fun AvisoDiaGanho(vm: AppViewModel, d: LocalDate) {
     var editar by remember(d) { mutableStateOf<DiaGanho?>(null) }
-    vm.diasGanhos.filter { it.ganho == d || it.gozado == d }.forEach { g -> LinhaDiaGanho(g) { editar = g } }
-    OutlinedButton(onClick = { editar = DiaGanho(System.currentTimeMillis(), d) }, modifier = Modifier.fillMaxWidth()) {
-        Icon(Icons.Filled.EventAvailable, null); Spacer(Modifier.width(8.dp)); Text("Ganhei um dia extra neste dia")
+    vm.diasGanhos.filter { it.ganho == d || it.gozado == d }.forEach { g ->
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CorGanho).clickable { editar = g }
+            .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Star, null, tint = CorGanhoTexto); Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (g.ganho == d) "Ganhaste um dia extra neste dia" else "Neste dia gozas um dia extra",
+                    color = CorGanhoTexto, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text(if (g.ganho == d) (g.gozado?.let { "Gozado a ${DiasGanhos.data(it)}" } ?: "Ainda por gozar") else "Ganho a ${DiasGanhos.data(g.ganho)}",
+                    color = CorGanhoTexto, fontWeight = FontWeight.SemiBold)
+                if (g.nota.isNotBlank()) Text(g.nota, color = CorGanhoTexto)
+            }
+        }
     }
     editar?.let { g -> DialogoEditarDiaGanho(vm, g) { editar = null } }
+}
+
+/** Dentro do dia: a barra para registar um dia ganho e a lista de todos. */
+@Composable
+private fun BotoesDiaGanho(vm: AppViewModel, d: LocalDate) {
+    var editar by remember(d) { mutableStateOf<DiaGanho?>(null) }
+    var verTodos by remember(d) { mutableStateOf(false) }
+    val jaTem = vm.diasGanhos.any { it.ganho == d }
+    Column(Modifier.fillMaxWidth()) {
+        Button(onClick = { editar = DiaGanho(System.currentTimeMillis(), d) }, modifier = Modifier.fillMaxWidth().height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = CorGanho, contentColor = CorGanhoTexto)) {
+            Icon(Icons.Filled.Star, null); Spacer(Modifier.width(8.dp))
+            Text(if (jaTem) "Ganhei mais um dia extra neste dia" else "Ganhei um dia extra neste dia", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        }
+        if (vm.diasGanhos.isNotEmpty()) TextButton(onClick = { verTodos = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Ver todos os dias ganhos (${vm.diasGanhos.count { it.gozado == null }} por gozar)")
+        }
+    }
+    editar?.let { g -> DialogoEditarDiaGanho(vm, g) { editar = null } }
+    if (verTodos) DialogoDiasGanhos(vm) { verTodos = false }
 }
 
 

@@ -22,6 +22,9 @@ val CorTurno = Color(0xFF455A64)
 val CorServico = Color(0xFF283593)
 val CorNota = Color(0xFFFF6F00)
 val CorServicoTexto = Color(0xFF0D3C61)
+/** Dias extra ganhos: turquesa, que não se usa em mais nada. O texto por cima é escuro. */
+val CorGanho = Color(0xFF00BFA5)
+val CorGanhoTexto = Color(0xFF00251F)
 val CorFerias = Color(0xFFFDD835)
 val CorFeriasTexto = Color(0xFF3E2C00)
 

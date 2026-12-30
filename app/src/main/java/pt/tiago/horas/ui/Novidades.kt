@@ -34,6 +34,7 @@ private val NOVIDADES = listOf(
         else "A previsão do tempo em ecrã inteiro já não fica cortada no fundo."),
     51 to "Ao escolher uma data, a semana começa à segunda-feira, como nos outros calendários da app.",
     52 to "Dias ganhos: regista o dia extra que ganhaste, quando o gozaste e o motivo (no menu e dentro de cada dia).",
+    53 to "Os dias em que ganhaste um dia extra têm uma estrela turquesa no calendário.",
 )
 
 @Composable
