@@ -1,4 +1,4 @@
 {
-  "escalha": { "versao": 49, "nome": "1.48", "envio": 1, "texto": "" },
-  "horas": { "versao": 49, "nome": "1.48", "envio": 1, "texto": "" }
+  "escalha": {"versao": 53, "nome": "1.52", "envio": 1, "texto": "• A previsão do tempo volta a aparecer dentro de cada dia.\n• Ao escolher uma data, a semana começa à segunda-feira.\n• Dias ganhos: regista o dia extra que ganhaste, quando o gozaste e o motivo.\n• Os dias em que ganhaste um dia extra têm uma estrela turquesa no calendário."},
+  "horas": {"versao": 53, "nome": "1.52", "envio": 1, "texto": "• A previsão do tempo em ecrã inteiro já não fica cortada no fundo.\n• Ao escolher uma data, a semana começa à segunda-feira.\n• Dias ganhos: regista o dia extra que ganhaste, quando o gozaste e o motivo.\n• Os dias em que ganhaste um dia extra têm uma estrela turquesa no calendário."}
 }
