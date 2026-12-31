@@ -36,6 +36,7 @@ private val NOVIDADES = listOf(
     52 to "Dias ganhos: regista o dia extra que ganhaste, quando o gozaste e o motivo (no menu e dentro de cada dia).",
     53 to "Os dias em que ganhaste um dia extra têm uma estrela turquesa no calendário.",
     54 to "Alarme dos turnos (no menu): liga cada turno e escolhe a hora a que toca. Toca até carregares em Parar.",
+    55 to "Ao importar a escala ou os gratificados, a app pergunta a hora do alarme dos serviços com horário diferente dos turnos 1, 2 e 3.",
 )
 
 @Composable

@@ -82,13 +82,18 @@ object AlarmesTurno {
 
     /** Todos os toques dos próximos dias, por ordem. */
     fun toques(ctx: Context, c: Conf = ler(ctx)): List<Toque> {
-        if (!c.outros && c.ligado.values.none { it }) return emptyList()
+        val resp = respostas(ctx)
+        if (!c.outros && c.ligado.values.none { it } && resp.length() == 0) return emptyList()
         Codigos.carregar(ctx)
         val hoje = LocalDate.now()
         val out = mutableListOf<Toque>()
         fun outro(nome: String, d: LocalDate, e: String) {
-            if (!c.outros) return
             val ini = hora(e)?.let { d.atTime(it) } ?: return
+            // A hora escolhida para esse dia manda; "-" = sem alarme nesse dia.
+            val r = resp.optString(chaveDia(d, e))
+            if (r == SEM) return
+            hora(r)?.let { h -> out += Toque(antesDe(ini, h), nome, ini); return }
+            if (!c.outros) return
             out += Toque(ini.minusMinutes(c.minutosOutros.toLong()), nome, ini)
         }
         for (i in 0L..45L) {
@@ -106,6 +111,65 @@ object AlarmesTurno {
             Alertas.extras(ctx, d).forEach { (tipo, e, _) -> outro(tipo, d, e) }
         }
         return out.sortedBy { it.quando }
+    }
+
+    /* ---------- horários diferentes dos turnos 1, 2 e 3: a hora do alarme pergunta-se ---------- */
+
+    const val CHAVE_DIAS = "alarmesDias"
+    const val SEM = "-"
+
+    private fun chaveDia(d: LocalDate, entrada: String) = "$d|$entrada"
+
+    private fun respostas(ctx: Context): JSONObject =
+        try { JSONObject(prefs(ctx).getString(CHAVE_DIAS, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+
+    /** Um horário por perguntar: os mesmos turnos juntam-se numa só pergunta; cada gratificado tem a sua. */
+    data class Pergunta(val nome: String, val entrada: String, val saida: String, val dias: List<LocalDate>, val hora: String, val ligado: Boolean)
+
+    /**
+     * Serviços a partir de hoje com horário diferente dos turnos 1, 2 e 3.
+     * soPorResponder: deixa de fora os dias em que a hora do alarme já foi escolhida.
+     */
+    fun perguntas(ctx: Context, soPorResponder: Boolean, serve: (dia: LocalDate, extra: String?) -> Boolean = { _, _ -> true }): List<Pergunta> {
+        Codigos.carregar(ctx)
+        val resp = respostas(ctx)
+        val c = ler(ctx)
+        val agora = LocalDateTime.now()
+        // A última hora escolhida para a mesma entrada serve de sugestão; senão, 1 hora antes.
+        val anterior = mutableMapOf<String, String>()
+        resp.keys().asSequence().toList().sorted().forEach { k -> if (resp.optString(k) != SEM) anterior[k.substringAfter("|")] = resp.optString(k) }
+        val turnos = mutableListOf<Pergunta>(); val extras = mutableListOf<Pergunta>()
+        fun ver(d: LocalDate, nome: String, e: String, s: String, extra: String?) {
+            val h = hora(e) ?: return
+            if (!d.atTime(h).isAfter(agora) || !serve(d, extra)) return
+            val r = resp.optString(chaveDia(d, e))
+            if (soPorResponder && r.isNotBlank()) return
+            val sug = hora(r)?.toString() ?: anterior[e] ?: h.minusHours(1).toString()
+            (if (extra == null) turnos else extras) += Pergunta(nome, e, s, listOf(d), sug,
+                if (r.isNotBlank()) r != SEM else soPorResponder || c.outros)
+        }
+        for (i in 0L..62L) {
+            val d = LocalDate.now().plusDays(i)
+            Alertas.lerTurno(ctx, d)?.takeIf { it.trabalha }?.let { t ->
+                if (!Regex("""^(?:PO|AT)[123]$""").matches(Codigos.slot(t.codigo))) ver(d, t.codigo, t.entrada, t.saida, null)
+            }
+            Alertas.extras(ctx, d).forEach { (tipo, e, s) ->
+                val local = Alertas.detalheExtra(ctx, d, tipo).first
+                ver(d, if (local.isBlank()) tipo else "$tipo · $local", e, s, tipo)
+            }
+        }
+        val juntos = turnos.groupBy { it.copy(dias = emptyList()) }.map { (p, l) -> p.copy(dias = l.flatMap { it.dias }) }
+        return (juntos + extras).sortedBy { it.dias.first() }
+    }
+
+    fun responder(ctx: Context, l: List<Pergunta>) {
+        val o = respostas(ctx)
+        // Os dias que já passaram há mais de 2 meses deixam de interessar.
+        val limite = LocalDate.now().minusDays(60).toString()
+        o.keys().asSequence().toList().filter { it < limite }.forEach { o.remove(it) }
+        l.forEach { p -> p.dias.forEach { d -> o.put(chaveDia(d, p.entrada), if (p.ligado) p.hora else SEM) } }
+        prefs(ctx).edit().putString(CHAVE_DIAS, o.toString()).apply()
+        agendar(ctx)
     }
 
     fun proximo(ctx: Context, c: Conf = ler(ctx)): Toque? {

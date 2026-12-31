@@ -382,7 +382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ---------- cópia dos dados da GNR na folha (para recuperar ao reinstalar) ---------- */
 
-    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "textosGnr", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares", DiasGanhos.CHAVE, AlarmesTurno.CHAVE)
+    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "textosGnr", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares", DiasGanhos.CHAVE, AlarmesTurno.CHAVE, AlarmesTurno.CHAVE_DIAS)
     private var aRestaurar = false
     private var copiaJob: kotlinx.coroutines.Job? = null
 
@@ -1228,6 +1228,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         mes = m
         guardarNoDrive("Escalas", m.atDay(1), "Escala ${mesTxt(m.atDay(1))}")
         aviso = "Escala de ${mesTxt(m.atDay(1))} guardada: ${lista.count { it.trabalha }} dias de serviço."
+        perguntarAlarmes { d, extra -> extra == null && YearMonth.from(d) == m }
+    }
+
+    /** Horários diferentes dos turnos 1, 2 e 3 acabados de importar: a app pergunta a hora do alarme. */
+    var alarmesPorPerguntar by mutableStateOf<List<AlarmesTurno.Pergunta>>(emptyList())
+
+    private fun perguntarAlarmes(serve: (LocalDate, String?) -> Boolean) {
+        alarmesPorPerguntar = try { AlarmesTurno.perguntas(getApplication(), soPorResponder = true, serve) } catch (_: Exception) { emptyList() }
     }
 
     /** Marca (ou tira) férias de um dia a outro. Ficam no calendário como os turnos, sem horas. */
@@ -1376,6 +1384,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         versaoExtras++
         gratificadosLidos = null
         Alertas.agendar(getApplication())
+        val dias = l.map { it.data }.toSet()
+        perguntarAlarmes { d, extra -> extra == "Gratificado" && d in dias }
         l.minByOrNull { it.data }?.let { guardarNoDrive("Gratificados", it.data, "Gratificados") }
         aviso = if (l.size == 1) "Gratificado de ${dataCurta(l[0].data)} guardado." else "${l.size} gratificados guardados."
     }

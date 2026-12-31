@@ -58,6 +58,8 @@ internal fun DialogoAlarmesTurno(fechar: () -> Unit) {
             nomeSom = AlarmesTurno.nomeSom(ctx)
         }
     }
+    var diferentes by remember { mutableStateOf<List<AlarmesTurno.Pergunta>?>(null) }
+    diferentes?.let { l -> DialogoPerguntarAlarmes(l, "Alarme dos outros serviços") { diferentes = null } }
     val pequeno = MaterialTheme.typography.bodySmall
     AlertDialog(
         onDismissRequest = fechar,
@@ -97,8 +99,9 @@ internal fun DialogoAlarmesTurno(fechar: () -> Unit) {
                         FilterChip(selected = c.minutosOutros == m, onClick = { mudar(c.copy(minutosOutros = m)) }, label = { Text(r) })
                     }
                 }
+                TextButton(onClick = { diferentes = AlarmesTurno.perguntas(ctx, soPorResponder = false) }) { Text("Escolher a hora, serviço a serviço") }
                 HorizontalDivider()
-                val p = remember(c) { AlarmesTurno.proximo(ctx, c) }
+                val p = remember(c, diferentes) { AlarmesTurno.proximo(ctx, c) }
                 Text(
                     if (p != null) "Próximo alarme: ${Alertas.tituloDia(p.quando.toLocalDate())}, às %02d:%02d · ${p.nome}".format(p.quando.hour, p.quando.minute)
                     else if (c.outros || c.ligado.values.any { it }) "Não há nenhum destes turnos marcado nos próximos dias."
@@ -129,5 +132,43 @@ internal fun DialogoAlarmesTurno(fechar: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = fechar) { Text("Pronto") } }
+    )
+}
+
+/** Uma linha por cada horário diferente dos turnos 1, 2 e 3: a hora do alarme, ou sem alarme. */
+@Composable
+internal fun DialogoPerguntarAlarmes(inicial: List<AlarmesTurno.Pergunta>, titulo: String, fechar: () -> Unit) {
+    val ctx = LocalContext.current
+    var l by remember(inicial) { mutableStateOf(inicial) }
+    val pequeno = MaterialTheme.typography.bodySmall
+    AlertDialog(
+        // Carregar fora não fecha, para a pergunta não se perder sem querer.
+        onDismissRequest = {},
+        title = { Text(titulo) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (l.isEmpty()) "Não há serviços marcados com horário diferente dos turnos 1, 2 e 3."
+                    else "Estes serviços têm um horário diferente dos turnos 1, 2 e 3. Escolhe a hora do alarme de cada um.", style = pequeno)
+                l.forEachIndexed { i, p ->
+                    fun mudar(n: AlarmesTurno.Pergunta) { l = l.mapIndexed { j, x -> if (j == i) n else x } }
+                    val inicio = p.dias.first().atTime(java.time.LocalTime.parse(p.entrada))
+                    val vespera = AlarmesTurno.antesDe(inicio, java.time.LocalTime.parse(p.hora)).toLocalDate() != inicio.toLocalDate()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.nome, fontWeight = FontWeight.Bold)
+                            Text("${p.entrada} às ${p.saida}", style = pequeno)
+                            Text((if (p.dias.size == 1) "Dia " else "Dias ") + p.dias.joinToString(", ") { "%02d/%02d".format(it.dayOfMonth, it.monthValue) }, style = pequeno)
+                            Text(if (!p.ligado) "Sem alarme" else if (vespera) "Toca na véspera" else "Toca no próprio dia", style = pequeno,
+                                color = if (p.ligado) CorPago else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        BotaoHora("Alarme", p.hora, Modifier.width(100.dp)) { x -> if (x.isNotBlank()) mudar(p.copy(hora = x, ligado = true)) }
+                        Switch(p.ligado, { mudar(p.copy(ligado = it)) })
+                    }
+                    HorizontalDivider()
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { AlarmesTurno.responder(ctx, l); fechar() }) { Text(if (l.isEmpty()) "Fechar" else "Guardar") } },
+        dismissButton = { if (l.isNotEmpty()) TextButton(onClick = fechar) { Text("Agora não") } }
     )
 }

@@ -97,6 +97,8 @@ fun App(vm: AppViewModel) {
     if (!config) PrimeiraVez(vm)
     vm.escala?.let { DialogoEscala(vm, it) }
     vm.gratificadosLidos?.let { DialogoGratificados(vm, it) }
+    if (vm.alarmesPorPerguntar.isNotEmpty() && vm.escala == null && vm.gratificadosLidos == null)
+        DialogoPerguntarAlarmes(vm.alarmesPorPerguntar, "A que horas é o alarme?") { vm.alarmesPorPerguntar = emptyList() }
     vm.ocupado?.let { msg ->
         Dialog(onDismissRequest = {}) {
             Card {
