@@ -94,6 +94,12 @@ class MainActivity : ComponentActivity() {
         uri?.let { vm.importarFicheiro(it) }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Alarme a tocar: mostra logo o botão "Parar".
+        if (AlarmeService.aTocar != null) startActivity(Intent(this, AlarmeActivity::class.java))
+    }
+
     override fun onRestart() {
         super.onRestart()
         vm.recarregarTarefas()

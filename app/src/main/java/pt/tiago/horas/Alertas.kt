@@ -448,6 +448,7 @@ object Alertas {
     /** Marca o próximo alerta das 18h (hoje, se ainda não passou; senão amanhã), o de 1 hora antes do próximo serviço
      *  e o do tempo na manhã da próxima folga. */
     fun agendar(ctx: Context) {
+        try { AlarmesTurno.agendar(ctx) } catch (_: Exception) {}
         agendarAntes(ctx)
         agendarFolga(ctx)
         // Logo a seguir à meia-noite: apaga os eventos de ontem marcados para apagar sozinhos.

@@ -362,6 +362,8 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
     var verCalendarios by remember { mutableStateOf(false) }
     var marcarFerias by remember { mutableStateOf(false) }
     var verGanhos by remember { mutableStateOf(false) }
+    var verAlarmes by remember { mutableStateOf(false) }
+    if (verAlarmes) DialogoAlarmesTurno { verAlarmes = false }
     var verFeriados by remember { mutableStateOf(false) }
     var mudarNumero by remember { mutableStateOf(false) }
     var confirmarPago by remember { mutableStateOf(false) }
@@ -424,6 +426,9 @@ private fun Principal(vm: AppViewModel, abrirConfig: () -> Unit) {
                         DropdownMenuItem(text = { Text("Contagem dos turnos") },
                             leadingIcon = { Icon(Icons.Filled.Leaderboard, null) },
                             onClick = { menu = false; vm.contagemMes = vm.mes; vm.aContar = true })
+                        DropdownMenuItem(text = { Text("Alarme dos turnos") },
+                            leadingIcon = { Icon(Icons.Filled.Alarm, null) },
+                            onClick = { menu = false; verAlarmes = true })
                         DropdownMenuItem(text = { Text("Importar gratificados (PDF ou foto)") },
                             leadingIcon = { Icon(Icons.Filled.LocalPolice, null) },
                             onClick = { menu = false; escolherGratificados.launch(arrayOf("application/pdf", "image/*")) })
@@ -1607,7 +1612,7 @@ private fun LinhaRelogio(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BotaoHora(rotulo: String, valor: String, modifier: Modifier, mudar: (String) -> Unit) {
+internal fun BotaoHora(rotulo: String, valor: String, modifier: Modifier, mudar: (String) -> Unit) {
     var aberto by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { aberto = true }, modifier = modifier.height(56.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2332,6 +2337,11 @@ private fun CartaoGnr(vm: AppViewModel, d: LocalDate) {
                     android.widget.Toast.LENGTH_LONG).show()
             }) { Icon(Icons.Filled.NotificationsActive, null); Spacer(Modifier.width(6.dp)); Text("Ver o alerta deste dia") }
             EscolherSom(TipoSom.ESCALA, "Som do alerta das 18h")
+            var verAlarmes by remember { mutableStateOf(false) }
+            TextButton(onClick = { verAlarmes = true }) {
+                Icon(Icons.Filled.Alarm, null); Spacer(Modifier.width(6.dp)); Text("Alarme dos turnos")
+            }
+            if (verAlarmes) DialogoAlarmesTurno { verAlarmes = false }
             var verEscala by remember { mutableStateOf(false) }
             if (vm.escalaDoDia(d).isNotEmpty()) TextButton(onClick = { verEscala = true }) {
                 Icon(Icons.Filled.Groups, null); Spacer(Modifier.width(6.dp)); Text("Ver a escala de todos neste dia")

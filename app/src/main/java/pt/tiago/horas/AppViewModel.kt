@@ -382,7 +382,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /* ---------- cópia dos dados da GNR na folha (para recuperar ao reinstalar) ---------- */
 
-    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "textosGnr", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares", DiasGanhos.CHAVE)
+    private val CHAVES_GNR = listOf("turnos", "colegas", "trocas", "extras", "textosGnr", "segundasFolga", "numeroEscala", Tarefas.CHAVE, "quadrados", "previstoHoras", "gratificadosTodos", "feriadoConcelho", "feriadoCarnaval", "feriadoOutro", "horasTurnos", "nomesMilitares", DiasGanhos.CHAVE, AlarmesTurno.CHAVE)
     private var aRestaurar = false
     private var copiaJob: kotlinx.coroutines.Job? = null
 
@@ -1155,6 +1155,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         m.forEach { (k, t) -> o.put(k, JSONObject().put("c", t.codigo).put("e", t.entrada).put("s", t.saida)) }
         prefs.edit().putString("turnos", o.toString()).apply()
         turnos = m
+        // Férias, folgas e turnos apagados também mudam os alarmes.
+        Alertas.agendar(getApplication())
     }
 
     fun turno(d: LocalDate): DiaEscala? = turnos[d.toString()]
