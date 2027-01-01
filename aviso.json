@@ -1,4 +1,4 @@
 {
-  "escalha": {"versao": 53, "nome": "1.52", "envio": 1, "texto": "• A previsão do tempo volta a aparecer dentro de cada dia.\n• Ao escolher uma data, a semana começa à segunda-feira.\n• Dias ganhos: regista o dia extra que ganhaste, quando o gozaste e o motivo.\n• Os dias em que ganhaste um dia extra têm uma estrela turquesa no calendário."},
+  "escalha": {"versao": 55, "nome": "1.54", "envio": 1, "texto": "• Alarme dos turnos (no menu): liga cada turno e escolhe a hora a que toca. Toca até carregares em Parar.\n• Ao importar a escala ou os gratificados, a app pergunta a hora do alarme dos serviços com horário diferente dos turnos 1, 2 e 3."},
   "horas": {"versao": 53, "nome": "1.52", "envio": 1, "texto": "• A previsão do tempo em ecrã inteiro já não fica cortada no fundo.\n• Ao escolher uma data, a semana começa à segunda-feira.\n• Dias ganhos: regista o dia extra que ganhaste, quando o gozaste e o motivo.\n• Os dias em que ganhaste um dia extra têm uma estrela turquesa no calendário."}
 }
